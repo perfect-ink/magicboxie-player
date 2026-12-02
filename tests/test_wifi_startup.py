@@ -100,7 +100,7 @@ def test_existing_hotspot_does_not_request_update():
     run.assert_called_once_with(["systemctl", "start", "magicboxie-hotspot.service"], check=True)
 
 
-def test_retry_does_nothing_when_not_on_hotspot():
+def test_retry_does_nothing_on_saved_wifi():
     with patch.object(wifi_startup, "connection_mode", return_value="infrastructure"), \
             patch.object(wifi_startup.subprocess, "run") as run:
         wifi_startup.retry_saved_wifi()
@@ -129,7 +129,8 @@ def test_idle_hotspot_switches_to_saved_wifi_and_requests_update():
             patch.object(wifi_startup, "nmcli") as nmcli, \
             patch.object(wifi_startup.subprocess, "run") as run:
         wifi_startup.retry_saved_wifi()
-    nmcli.assert_called_once_with("connection", "down", "id", "magicboxie-hotspot", timeout=15)
+    nmcli.assert_any_call("connection", "down", "id", "magicboxie-hotspot", timeout=15)
+    nmcli.assert_any_call("device", "wifi", "rescan", "ifname", "wlan0", timeout=10)
     assert [c.args[0] for c in run.call_args_list] == [
         ["systemctl", "stop", "magicboxie-hotspot.service"],
         ["systemctl", "--no-block", "start", "magicboxie-self-update.service"],
@@ -192,3 +193,40 @@ def test_search_stops_hotspot_then_restores_it_when_nothing_connects():
                         ["systemctl", "start", "magicboxie-hotspot.service"]]
     nmcli.assert_any_call("connection", "down", "id", "magicboxie-hotspot", timeout=15)
     assert clock.now >= 30
+
+
+def _states(startup, search):
+    def run(command, **kwargs):
+        if command[:2] == ["systemctl", "is-active"]:
+            state = startup if command[2] == "magicboxie-wifi-startup.service" else search
+            return wifi_startup.subprocess.CompletedProcess(command, 0, stdout=state + "\n")
+        return wifi_startup.subprocess.CompletedProcess(command, 0, stdout="")
+    return run
+
+
+def test_lost_saved_wifi_searches_then_starts_hotspot():
+    with patch.object(wifi_startup, "connection_mode", return_value=""), \
+            patch.object(wifi_startup, "wait_for_saved_wifi", return_value=False), \
+            patch.object(wifi_startup, "nmcli") as nmcli, \
+            patch.object(wifi_startup.subprocess, "run", side_effect=_states("active", "inactive")) as run:
+        wifi_startup.retry_saved_wifi()
+    nmcli.assert_called_once_with("device", "wifi", "rescan", "ifname", "wlan0", timeout=10)
+    assert run.call_args_list[-1].args[0] == ["systemctl", "start", "magicboxie-hotspot.service"]
+
+
+def test_retry_waits_for_boot_startup_and_settings_search():
+    for startup, search in (("activating", "inactive"), ("active", "activating")):
+        with patch.object(wifi_startup, "connection_mode", return_value=""), \
+                patch.object(wifi_startup, "finish_search") as finish, \
+                patch.object(wifi_startup, "nmcli") as nmcli, \
+                patch.object(wifi_startup.subprocess, "run", side_effect=_states(startup, search)):
+            wifi_startup.retry_saved_wifi()
+        finish.assert_not_called()
+        nmcli.assert_not_called()
+
+
+def test_retry_timer_alternates_every_thirty_seconds():
+    from pathlib import Path
+    timer = (Path(__file__).parent.parent / "pi/system/magicboxie-wifi-retry.timer").read_text()
+    assert "OnUnitInactiveSec=30s" in timer
+    assert "AccuracySec=1s" in timer

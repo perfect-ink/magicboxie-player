@@ -205,6 +205,8 @@ wifi-service: not-media-server
 	sudo systemctl daemon-reload
 	sudo systemctl enable magicboxie-wifi-startup magicboxie-splash
 	sudo systemctl enable --now magicboxie-wifi-retry.timer
+	@# Restart so a changed schedule takes effect without a reboot.
+	sudo systemctl restart magicboxie-wifi-retry.timer
 
 wifi-start:
 	@echo 'Trying saved Wi-Fi; MagicBoxie Player hotspot starts if none connects within 30 seconds.'

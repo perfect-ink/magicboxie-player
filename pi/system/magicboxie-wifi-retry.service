@@ -1,5 +1,5 @@
 [Unit]
-Description=MagicBoxie: leave an idle fallback hotspot for saved Wi-Fi when possible
+Description=MagicBoxie: search for saved Wi-Fi while nobody is connected
 Requires=NetworkManager.service
 After=NetworkManager.service magicboxie-wifi-startup.service
 

@@ -1,9 +1,12 @@
 """Give NetworkManager 30 seconds to join saved Wi-Fi before starting the AP.
 
-With --retry (run periodically by magicboxie-wifi-retry.timer), a device
-stuck on its fallback hotspot with nobody connected to it drops the hotspot
-for one more 30-second saved-Wi-Fi window, so it returns to a saved network
-such as Mitera once it is back in range instead of waiting for a reboot.
+With --retry (run by magicboxie-wifi-retry.timer 30 seconds after each run
+ends), a device that nobody is connected to alternates every 30 seconds:
+an idle hotspot drops for a 30-second saved-Wi-Fi search, then broadcasts
+again for 30 seconds if nothing joined. It stops alternating as soon as the
+Pi joins saved Wi-Fi (Mitera, an iPhone hotspot) or a device joins the
+hotspot. A Pi that lost its saved Wi-Fi (driven out of range) gets the same
+search and then the hotspot instead of sitting with neither.
 
 Installed as a root-owned standalone script; only Python's standard library
 is needed. NetworkManager scans and authenticates using its saved profiles.
@@ -155,15 +158,34 @@ def finish_search() -> None:
         start_hotspot()
 
 
+def unit_state(unit: str) -> str:
+    try:
+        result = subprocess.run(["systemctl", "is-active", unit],
+                                capture_output=True, text=True, timeout=5)
+    except (subprocess.SubprocessError, OSError):
+        return "unknown"
+    return result.stdout.strip()
+
+
 def retry_saved_wifi() -> None:
-    if connection_mode() != "ap":
+    mode = connection_mode()
+    if mode == "infrastructure":
         return
-    if hotspot_has_clients():
-        logger.info("Hotspot has clients; not retrying saved Wi-Fi now")
-        return
-    logger.info("Hotspot is idle; retrying saved Wi-Fi for up to %d seconds", STARTUP_WAIT_SECONDS)
-    subprocess.run(["systemctl", "stop", "magicboxie-hotspot.service"], check=False)
-    nmcli("connection", "down", "id", "magicboxie-hotspot", timeout=15)
+    if mode == "ap":
+        if hotspot_has_clients():
+            logger.info("Hotspot has clients; not retrying saved Wi-Fi now")
+            return
+        logger.info("Hotspot is idle; searching for saved Wi-Fi for up to %d seconds", STARTUP_WAIT_SECONDS)
+        subprocess.run(["systemctl", "stop", "magicboxie-hotspot.service"], check=False)
+        nmcli("connection", "down", "id", "magicboxie-hotspot", timeout=15)
+    else:
+        # Neither connected nor broadcasting. Leave boot startup and a
+        # settings-menu search alone while they are still choosing.
+        if unit_state("magicboxie-wifi-startup.service") != "active" \
+                or unit_state("magicboxie-wifi-search.service") == "activating":
+            return
+        logger.info("Saved Wi-Fi lost; searching for up to %d seconds before the hotspot", STARTUP_WAIT_SECONDS)
+    nmcli("device", "wifi", "rescan", "ifname", INTERFACE, timeout=10)
     finish_search()
 
 

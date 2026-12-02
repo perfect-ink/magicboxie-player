@@ -199,9 +199,23 @@ existing API at `http://10.42.0.1:8000`. If the client does not open the login
 page automatically, open the HTTP URL manually. Anyone within Wi-Fi range
 can access the device's unauthenticated controls and API.
 
-Startup chooses once; it does not continuously switch between saved Wi-Fi
-and hotspot mode. BLE provisioning can switch the adapter to a supplied
-network. To rerun startup selection, use `make pi-wifi-start` or reboot.
+While nobody is connected either way (the Pi is not on saved Wi-Fi and no
+device is on the hotspot), the Pi alternates every 30 seconds:
+`magicboxie-wifi-retry.timer` runs `wifi_startup.py --retry` 30 seconds after
+each run ends, and each run drops the idle hotspot, rescans and gives saved
+Wi-Fi up to 30 seconds before broadcasting again. It stops alternating as soon
+as the Pi joins a saved network (Mitera, an iPhone hotspot) or a device joins
+the hotspot; a run on saved Wi-Fi or with a hotspot client does nothing. If
+saved Wi-Fi drops later (driven out of range), the next run searches and then
+starts the hotspot. The Pi has one radio, so during a search the hotspot is
+not visible; a phone may need up to 30 seconds to see **MagicBoxie Player**.
+BLE provisioning can switch the adapter to a supplied network. To rerun
+startup selection, use `make pi-wifi-start` or reboot.
+
+Power: the Zero 2 W's radio draws about the same when beaconing as an access
+point as when scanning, so alternating adds only the brief CPU work of each
+switch (a short Python and `nmcli` run, dnsmasq restart) once a minute, a few
+seconds of one core at most. It stops entirely once anything connects.
 Editing the tracked seed does not replace an existing runtime file. A network
 removed from the settings page is recorded under `forgotten` in the runtime
 file, so later deploys do not re-add it from the seed; startup and **Find
@@ -245,6 +259,7 @@ reports that it is not permitted.
 | `magicboxie-self-update` | oneshot | Pulls and, if there is new code, installs it at once; started by startup, boot-update and the timer |
 | `magicboxie-self-update.timer` | timer | Daily run, up to 1 h random delay, catches up missed runs |
 | `magicboxie-apt-update.timer` | timer | Monthly `apt-get update` in the background at idle priority (not part of updates, which would wait on it) |
+| `magicboxie-wifi-retry.timer` | timer | 30 s after each run: alternates hotspot and saved-Wi-Fi search while nobody is connected |
 | `magicboxie-wifi-search` | oneshot, on demand | Settings-menu Wi-Fi search described above |
 
 Progress text ("Checking for internet…", update phases) travels from the

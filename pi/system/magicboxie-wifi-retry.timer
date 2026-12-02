@@ -1,11 +1,15 @@
-# Every five minutes, a device on its fallback hotspot with no clients tries
-# saved Wi-Fi again (see wifi_startup.py --retry). Does nothing on saved Wi-Fi.
+# While nobody is connected either way, alternate every 30 seconds between
+# broadcasting the hotspot and searching for saved Wi-Fi: each run of
+# wifi_startup.py --retry searches for up to 30 seconds (then restarts the
+# hotspot), and the next run starts 30 seconds after it ends. A run does
+# nothing on saved Wi-Fi or while a device is on the hotspot.
 [Unit]
-Description=Retry saved Wi-Fi while the MagicBoxie hotspot is idle
+Description=Alternate the idle MagicBoxie hotspot with saved Wi-Fi searches
 
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=5min
+OnBootSec=90s
+OnUnitInactiveSec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
