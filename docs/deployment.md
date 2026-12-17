@@ -284,7 +284,8 @@ three animated dots until the player puts its first picture up, and brings the l
 whenever the player restarts (after a self-update or a crash).
 
 On a 720×480 TV the idle screen shows two rows of five posters per page, with a page
-counter and two lines for each title. A red bar marks where playback will
+counter. Titles use the bundled Liberation Sans Bold font. Longer titles shrink from 15 to 12 pixels and can wrap to a third
+line. A red bar marks where playback will
 resume. The catalog advances every eight seconds and wraps to the first page.
 
 Use the TV page arrows on the player's web page or the keyboard's left and

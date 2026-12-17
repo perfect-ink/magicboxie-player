@@ -92,6 +92,8 @@ _CATALOG_COLUMNS = 5
 PAGE_SIZE = _CATALOG_COLUMNS * 2
 _SLIDE_INFO_FONT_SIZE = 20
 _SLIDE_INFO_COLOR = (170, 170, 170)
+# Bundle the catalog font so a rootless update can use it without apt.
+_CATALOG_FONT_PATH = str(Path(__file__).resolve().parents[1] / "fonts" / "LiberationSans-Bold.ttf")
 _BOLD_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 # "Watched partway" marker under a poster, like the web page's progress bar.
@@ -236,19 +238,27 @@ def _poster(canvas, path, x, y, width, height):
     canvas.paste(tile, (x, y), mask)
 
 
-def _catalog_title(draw, title, x, y, width, font):
-    words = title.split()
-    for line_number in range(2):
-        if not words:
+def _catalog_title(draw, title, x, y, width, fonts):
+    # Prefer two lines at normal size. At the 480i readability floor,
+    # use the remaining vertical space for a third line before truncating.
+    for font, spacing, limit in fonts:
+        lines = []
+        for word in title.split():
+            if lines and draw.textlength(lines[-1] + " " + word, font=font) <= width:
+                lines[-1] += " " + word
+            else:
+                lines.append(word)
+                if len(lines) > limit:
+                    break
+        if len(lines) <= limit and all(draw.textlength(line, font=font) <= width for line in lines):
             break
-        line = words.pop(0)
-        while words and draw.textlength(line + " " + words[0], font=font) <= width:
-            line += " " + words.pop(0)
-        if line_number and words:
-            line += "…"
+
+    for index, line in enumerate(lines[:limit]):
+        if index == limit - 1 and len(lines) > limit:
+            line += " " + lines[limit]
         line = _truncate_to_width(line, draw, font, width)
         left = x + (width - draw.textlength(line, font=font)) / 2
-        draw.text((left, y + 17 * line_number), line, font=font, fill="white")
+        draw.text((left, y + spacing * index), line, font=font, fill="white")
 
 
 def _render_catalog(library, slide_index, syncing_title, keyboard_names, status_message, positions, activity):
@@ -275,8 +285,9 @@ def _render_catalog(library, slide_index, syncing_title, keyboard_names, status_
 
     gap = 12
     tile_width = (width - gap * (_CATALOG_COLUMNS - 1)) // _CATALOG_COLUMNS
-    tile_height = 124
-    caption = _load_font(_BOLD_FONT_PATH, 15)
+    tile_height = 120
+    captions = [(_load_font(_CATALOG_FONT_PATH, size), size + 2, 2) for size in (15, 14, 13)]
+    captions.append((_load_font(_CATALOG_FONT_PATH, 12), 13, 3))
     for index, movie in enumerate(visible):
         row, col = divmod(index, _CATALOG_COLUMNS)
         row_size = min(_CATALOG_COLUMNS, len(visible) - row * _CATALOG_COLUMNS)
@@ -287,7 +298,7 @@ def _render_catalog(library, slide_index, syncing_title, keyboard_names, status_
         fraction = _watched_fraction(movie, positions)
         if fraction is not None:
             _draw_progress(draw, x, y + tile_height - _PROGRESS_HEIGHT, tile_width, fraction)
-        _catalog_title(draw, movie.title, x, y + tile_height + 2, tile_width, caption)
+        _catalog_title(draw, movie.title, x, y + tile_height + 2, tile_width, captions)
 
     draw.line((margin, 401, canvas.width - margin, 401), fill=(61, 66, 77), width=2)
     if activity:

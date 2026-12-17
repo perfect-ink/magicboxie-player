@@ -204,3 +204,32 @@ def test_catalog_wide_still_retains_its_aspect_ratio(tmp_path):
     image = _slide(tmp_path, FakeLibrary(thumbnail_paths={0: poster}))
     bright = sum(min(image.getpixel((220, y))) > 220 for y in range(63, 187))
     assert 51 <= bright <= 53
+
+
+def test_catalog_shrinks_long_titles_before_truncating():
+    from unittest.mock import Mock
+    from player_app.views.idle_screen import _catalog_title
+
+    draw = Mock()
+    draw.textlength.side_effect = lambda text, font: len(text) * font / 2
+    fonts = [(15, 17, 2), (14, 16, 2), (13, 15, 2), (12, 13, 3)]
+
+    def caption(title):
+        draw.text.reset_mock()
+        _catalog_title(draw, title, 0, 357, 104, fonts)
+        return [(call.args[1], call.kwargs["font"]) for call in draw.text.call_args_list]
+
+    assert caption("Toy Story") == [("Toy Story", 15)]
+    assert caption("Ace Ventura: When Nature Calls") == [
+        ("Ace Ventura: When", 12), ("Nature Calls", 12)]
+    long = caption("A very long movie title with many more words than will fit on this screen")
+    assert len(long) == 3
+    assert long[-1][0].endswith("…")
+    assert all(len(line) * size / 2 <= 104 for line, size in long)
+
+
+def test_catalog_bundles_liberation_sans_bold():
+    from PIL import ImageFont
+    from player_app.views.idle_screen import _CATALOG_FONT_PATH
+
+    assert ImageFont.truetype(_CATALOG_FONT_PATH, 15).getname() == ("Liberation Sans", "Bold")

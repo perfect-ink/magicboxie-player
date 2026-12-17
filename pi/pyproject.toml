@@ -37,4 +37,5 @@ include = ["player_app*", "web*"]
 version = {file = "VERSION"}
 
 [tool.setuptools.package-data]
+"player_app" = ["fonts/*.ttf", "fonts/*.txt"]
 "web" = ["*.html", "static/*"]
