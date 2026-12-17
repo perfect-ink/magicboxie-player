@@ -588,3 +588,30 @@ def test_check_in_downloads_synced_movie_without_a_password(tmp_path):
 
         assert not any(url.path == "/Users/AuthenticateByName" for _method, url in mocked.requests)
     assert (tmp_path / "movies" / "Alpha.mp4").read_bytes() == b"player-copy"
+
+
+def test_router_name_when_mdns_fails(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    resolve = AsyncMock(side_effect=[False, True, True])
+    monkeypatch.setattr("player_app.services.home_sync_service.host_resolves", resolve)
+    sync = HomeServerSync(_library(tmp_path), "http://magicboxie.local", "secret")
+    with aioresponses() as mocked:
+        mocked.post("http://homepi.lan/devices/register", payload={"Items": []})
+        assert asyncio.run(sync.check_in_if_resolved())
+        assert sync.activity.reachable
+        mocked.post("http://magicboxie.local/devices/register", payload={"Items": []})
+        assert asyncio.run(sync.check_in_if_resolved())
+        assert sync.activity.reachable
+        assert resolve.call_args.args == ("http://magicboxie.local",)
+
+
+def test_router_name_never_gets_password(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("player_app.services.home_sync_service.host_resolves",
+                        AsyncMock(side_effect=[False, True]))
+    sync = HomeServerSync(_library(tmp_path), "http://magicboxie.local", "secret")
+    with aioresponses() as mocked:
+        mocked.post("http://homepi.lan/devices/register", status=404)
+        assert asyncio.run(sync.check_in_if_resolved())
+        assert len(mocked.requests) == 1
+        assert not sync.activity.reachable

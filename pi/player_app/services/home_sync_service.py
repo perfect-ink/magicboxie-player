@@ -26,6 +26,7 @@ from typing import Callable, List, Optional
 
 import aiohttp
 
+from ..util import host_resolves
 from ..storage import publish_file, run_io
 from ..models.library import VIDEO_EXTENSIONS, MovieLibrary
 
@@ -109,6 +110,7 @@ class HomeServerSync:
     ):
         self._library = library
         self._base_url = base_url.rstrip("/")
+        self._configured_url = self._base_url
         self._password = password
         self._device_id = self._read_device_identifier()
         # Called with a movie's title when its download starts and None
@@ -132,6 +134,27 @@ class HomeServerSync:
         # description from the home server indefinitely.
         self._pending_metadata: List[dict] = []
         self.activity = activity or SyncActivity()
+
+    async def check_in_if_resolved(self) -> bool:
+        """Return False for a DNS miss so the worker can retry sooner."""
+        if await host_resolves(self._base_url):
+            await self.check_in()
+            return True
+
+        # The home router also knows the server by its DHCP hostname.
+        # Only use its password-free device routes on this alternate name.
+        if self._base_url == "http://magicboxie.local" and await host_resolves("http://homepi.lan"):
+            logger.info("Home server check-in: mDNS failed, using homepi.lan")
+            self._base_url = "http://homepi.lan"
+            try:
+                await self.check_in()
+            finally:
+                self._base_url = "http://magicboxie.local"
+            return True
+
+        logger.info("Home server check-in: server name did not resolve")
+        self.activity.mark_unreachable()
+        return False
 
     async def check_in(self) -> None:
         try:
@@ -245,6 +268,8 @@ class HomeServerSync:
         self.activity.preparing = preparing
 
     async def _authenticate(self, session: aiohttp.ClientSession):
+        if self._base_url != self._configured_url:
+            return None
         try:
             async with session.post(
                 f"{self._base_url}/Users/AuthenticateByName",

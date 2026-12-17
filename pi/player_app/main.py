@@ -30,7 +30,7 @@ from .models.library import MovieLibrary
 from .views.player import MpvController
 from .update_status import read_message, read_status
 from .storage import run_io
-from .util import host_resolves, local_ip, sleep_unless_stopped
+from .util import local_ip, sleep_unless_stopped
 
 if TYPE_CHECKING:
     from .controllers.playback_controller import PlaybackController
@@ -588,12 +588,10 @@ async def _run_home_sync(controller: PlaybackController, stop_event: asyncio.Eve
     redraw_task = asyncio.create_task(redraw_idle_screen())
     try:
         while not stop_event.is_set():
-            if not await host_resolves(HOME_SERVER_URL):
-                sync.activity.mark_unreachable()
-                await sleep_unless_stopped(stop_event, HOME_SERVER_RESOLVE_RETRY_SECONDS)
-                continue
             try:
-                await sync.check_in()
+                if not await sync.check_in_if_resolved():
+                    await sleep_unless_stopped(stop_event, HOME_SERVER_RESOLVE_RETRY_SECONDS)
+                    continue
             except Exception:
                 logger.exception("Home server check-in failed unexpectedly")
             # Still movies to fetch (a download failed, or the server is

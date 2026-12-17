@@ -22,6 +22,8 @@ MagicBoxie runs on two separate Raspberry Pis:
 The player is offline most of the time. Whenever it is on the home Wi-Fi it
 checks in with the media server at `http://magicboxie.local` and downloads any
 movies it doesn't have yet (`pi/player_app/services/home_sync_service.py`).
+If that name fails to resolve, the player tries the router hostname
+`http://homepi.lan` using only the password-free device API.
 Deploy each repo only to its own Pi: the media server also advertises a
 `MagicBoxieDevice` service, so a name or API response alone does not tell the
 two apart (see [deployment.md](deployment.md)).
