@@ -10,8 +10,7 @@ device directly over WiFi via mDNS and uses that for those. "http" mode
 runs the HTTP service and mDNS advertisement alone, without BLE.
 
 The media server makes the 480p copy this device downloads (see
-services/home_sync_service.py). Movies that aren't that copy are re-encoded
-here in the background, only while idle and cool (services/transcode_service.py).
+services/home_sync_service.py).
 """
 from __future__ import annotations
 
@@ -101,7 +100,6 @@ _WORKER_MODULES = (
     f"{__package__}.services.keyboard_service",
     f"{__package__}.services.mdns_service",
     f"{__package__}.services.home_sync_service",
-    f"{__package__}.services.transcode_service",
     f"{__package__}.services.thermal_service",
     f"{__package__}.services.idle_dim_service",
     f"{__package__}.services.ble_service",
@@ -178,9 +176,6 @@ async def _run() -> None:
         if stop_event.is_set():
             return
         if HOME_SERVER_URL:
-            # Set before any worker starts, so TranscodeService knows from
-            # its first look that downloads may come first (see
-            # PlaybackController.home_server_pending).
             from .services.home_sync_service import SyncActivity
             controller.sync_activity = SyncActivity()
 
@@ -194,12 +189,12 @@ async def _run() -> None:
             _run_playback(controller, stop_event),
             _run_status_message(controller, stop_event, startup_decided),
             _run_slideshow(controller, stop_event, startup_decided),
+            _run_loader(controller, stop_event, startup_decided),
             after_startup(lambda: _run_http(controller, stop_event)),
             after_startup(lambda: _run_keyboard(controller, stop_event)),
             after_startup(lambda: _run_mdns(stop_event)),
             after_startup(lambda: _run_idle_dim(controller, stop_event)),
             after_startup(lambda: _run_thermal(controller, stop_event)),
-            after_startup(lambda: _run_transcode(controller, stop_event)),
         ]
         if TRANSPORT != "http":
             workers.append(after_startup(lambda: _run_ble(controller, stop_event)))
@@ -376,6 +371,27 @@ async def _run_playback(controller: PlaybackController, stop_event: asyncio.Even
         await sleep_unless_stopped(stop_event, 1)
 
 
+async def _run_loader(controller: PlaybackController, stop_event: asyncio.Event,
+                      startup_decided: asyncio.Event) -> None:
+    if not is_standard_definition():
+        return
+    await startup_decided.wait()
+    frame = 0
+    while not stop_event.is_set():
+        activity = controller.idle_activity if controller.is_idle else None
+        visible = activity is not None and activity.percent is None
+        try:
+            if visible:
+                await controller.player.show_loader(frame)
+                frame += 1
+            elif frame:
+                await controller.player.show_loader(None)
+                frame = 0
+        except (OSError, asyncio.TimeoutError, RuntimeError):
+            logger.warning("Could not refresh activity loader", exc_info=True)
+        await sleep_unless_stopped(stop_event, 0.35 if visible else 2)
+
+
 async def _run_slideshow(controller: PlaybackController, stop_event: asyncio.Event,
                          startup_decided: asyncio.Event) -> None:
     """On the 720x480 TV output the idle screen shows one movie at a time;
@@ -402,14 +418,6 @@ async def _run_thermal(controller: PlaybackController, stop_event: asyncio.Event
     from .services.thermal_service import ThermalService
 
     await ThermalService(controller).run(stop_event)
-
-
-async def _run_transcode(controller: PlaybackController, stop_event: asyncio.Event) -> None:
-    """Re-encodes movies that aren't the media server's player copy, only
-    while idle and cool - see services/transcode_service.py."""
-    from .services.transcode_service import TranscodeService
-
-    await TranscodeService(controller).run(stop_event)
 
 
 async def _run_status_message(controller: PlaybackController, stop_event: asyncio.Event,
@@ -581,7 +589,6 @@ async def _run_home_sync(controller: PlaybackController, stop_event: asyncio.Eve
         HOME_SERVER_PASSWORD,
         on_progress=set_syncing_title,
         is_idle=lambda: controller.is_idle,
-        on_busy=lambda busy: setattr(controller, "sync_busy", busy),
         activity=controller.sync_activity,
     )
     controller.sync_activity = sync.activity

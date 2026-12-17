@@ -71,8 +71,7 @@ class SyncActivity:
     reached_at: Optional[float] = None
     reachable: bool = False
     # time.monotonic() since when the home server has been out of reach, or
-    # None while it's reachable or before the first check-in has finished -
-    # transcoding waits on this to tell "offline" from "not tried yet".
+    # None while it's reachable or before the first check-in has finished.
     unreachable_since: Optional[float] = None
 
     def mark_unreachable(self) -> None:
@@ -257,8 +256,6 @@ class HomeServerSync:
 
         token = await self._authenticate(session)
         if token is None:
-            # Nothing can be downloaded, so as far as transcoding goes the
-            # home server is out of reach.
             self.activity.mark_unreachable()
             return []
         headers = {"Authorization": f"Bearer {token}"}

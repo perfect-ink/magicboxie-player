@@ -305,19 +305,16 @@ def test_media_server_status_only_shows_while_it_is_reachable(tmp_path):
     assert controller.idle_activity is None
 
 
-def test_transcoding_here_waits_for_the_first_media_server_check_in(tmp_path):
+def test_originals_stay_idle_when_the_server_is_offline(tmp_path):
     controller = PlaybackController(FakeLibrary(transcode_dir=tmp_path), FakeMpv())
-    assert not controller.home_server_pending  # no home server configured
-    controller.sync_activity = activity = _activity()
-    assert controller.home_server_pending  # boot: Wi-Fi may still be joining
-    assert controller.idle_activity.heading == "Connecting"
-    activity.mark_unreachable()
-    assert controller.home_server_pending  # one failed look isn't "offline" yet
-    activity.unreachable_since -= 120
-    assert not controller.home_server_pending  # offline: transcode here
+    controller.sync_activity = _activity()
     assert controller.idle_activity is None
-    activity.reachable = True
-    assert not controller.home_server_pending
+    controller.sync_activity.mark_unreachable()
+    assert controller.idle_activity is None
+    controller.sync_activity = _activity(reachable=True, preparing=[
+        {"title": "Zeta", "status": "needs_transcode", "progress_percent": None},
+    ])
+    assert controller.activity_message == "Waiting for Zeta"
 
 
 def test_slideshow_holds_still_while_downloading(tmp_path):
@@ -690,14 +687,3 @@ def test_save_position_now_writes_the_exact_position_for_every_movie(tmp_path):
     positions = json.loads((tmp_path / "movie_positions.json").read_text())
     assert positions == {"0": 30, "1": 55}
     assert json.loads(state_path.read_text())["position_seconds"] == 55
-
-
-def test_transcode_percent_follows_this_players_transcode(tmp_path):
-    controller = PlaybackController(FakeLibrary(transcode_dir=tmp_path), FakeMpv())
-    assert controller.transcode_percent is None
-    controller.currently_transcoding_movie_id = 0
-    assert controller.transcode_percent is None  # not started reporting yet
-    controller.transcode_position_seconds = 25.04
-    assert controller.transcode_percent == 25.0
-    controller.transcode_position_seconds = 150.0
-    assert controller.transcode_percent == 100.0

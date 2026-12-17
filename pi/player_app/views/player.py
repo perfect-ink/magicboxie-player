@@ -28,6 +28,7 @@ _OSD_RES_X = 1280
 _OSD_RES_Y = 720
 _PAUSE_ICON_OVERLAY_ID = 1
 _NOTE_OVERLAY_ID = 2
+_LOADER_OVERLAY_ID = 3
 # Two bars drawn as ASS vector shapes (rather than a Unicode "⏸" character)
 # so this doesn't depend on whatever font mpv falls back to actually having
 # that glyph. \an7\pos(40,600) anchors the drawing's own top-left origin
@@ -250,6 +251,19 @@ class MpvController:
         if response.get("error") != "success":
             self.failed = True
             self._loading = False
+
+    async def show_loader(self, frame: Optional[int]) -> None:
+        """Cycle three dots in the empty progress area without reloading the slide."""
+        dots = []
+        if frame is not None:
+            for i in range(3):
+                alpha = "00" if i == frame % 3 else "A0"
+                dots.append(
+                    rf"{{\an5\pos({610 + i * 30},410)\bord0\shad0\1c&HFFFFFF&\1a&H{alpha}&\p1}}"
+                    r"m 8 0 b 12 0 16 4 16 8 b 16 12 12 16 8 16 b 4 16 0 12 0 8 b 0 4 4 0 8 0"
+                )
+        await self._command("osd-overlay", _LOADER_OVERLAY_ID, "ass-events" if dots else "none",
+                            "\n".join(dots), _OSD_RES_X, _OSD_RES_Y)
 
     async def show_image(self, path: Path) -> None:
         """Like load(), but for a still image meant to sit on screen

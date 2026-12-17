@@ -48,7 +48,6 @@ class MagicBoxieService(Service):
             await asyncio.sleep(
                 STATUS_POLL_INTERVAL_SECONDS if self._controller.is_idle else PLAYING_STATUS_POLL_INTERVAL_SECONDS)
             await self._refresh_status()
-            self._refresh_transcode_status()
             self._refresh_update_status()
 
     async def _refresh_status(self) -> None:
@@ -57,12 +56,6 @@ class MagicBoxieService(Service):
         if new_bytes != self._status_bytes:
             self._status_bytes = new_bytes
             self.status.changed(new_bytes)
-
-    def _refresh_transcode_status(self) -> None:
-        new_bytes = protocol.encode_transcode_status(self._controller.currently_transcoding_movie_id)
-        if new_bytes != self._transcode_status_bytes:
-            self._transcode_status_bytes = new_bytes
-            self.transcode_status.changed(new_bytes)
 
     def _refresh_update_status(self) -> None:
         value = (self._controller.update_status or "").encode("utf-8")

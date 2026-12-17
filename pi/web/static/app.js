@@ -42,16 +42,6 @@ function render() {
     const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = m.title;
     if (meta(m)) {const s = document.createElement('small'); s.textContent = meta(m); cap.append(s);}
     card.append(p, cap);
-    // Not a 480p copy yet: a chip in the bottom-right corner (pulsing while
-    // this player is transcoding it).
-    if (m.needs_transcoding) {
-      const transcoding = m.id === state.transcoding_movie_id;
-      const chip = document.createElement('span'); chip.className = 'chip480' + (transcoding ? ' active' : '');
-      chip.textContent = '480p';
-      chip.title = transcoding ? 'Transcoding to 480p now' : 'Needs transcoding to 480p';
-      chip.setAttribute('aria-label', chip.title);
-      card.classList.add('has-chip'); card.append(chip);
-    }
     // Watched partway before: a progress bar along the bottom of the poster
     // (live for the movie playing now, saved position for the rest).
     const pos = m.id === state.movie_id && state.status !== 'stopped' ? state.position_seconds : m.position_seconds;
@@ -130,30 +120,17 @@ function startTicker(m) {
 }
 async function status() {
   try {
-    const previous = state.syncing_movie_title, previousTranscode = state.transcoding_movie_id, previousSync = state.syncing_movie_title, previousMovie = state.status === 'stopped' ? null : state.movie_id;
+    const previous = state.syncing_movie_title, previousMovie = state.status === 'stopped' ? null : state.movie_id;
     state = await api('/api/status'); $('conn').textContent = state.thermal_note || 'Connected';
     stopTicker();
-    // A download or transcode started or finished: reload so the list (and
-    // its 480p chips) is current. Same
-    // when the movie playing changes or stops, so its saved position (the progress bar under it) is current.
+    // Refresh the library after downloads and playback changes.
     const playingMovie = state.status === 'stopped' ? null : state.movie_id;
-    if (previous !== undefined && (previousSync !== state.syncing_movie_title || previousTranscode !== state.transcoding_movie_id
-        || previousMovie !== playingMovie)) await load();
+    if (previous !== undefined && (previous !== state.syncing_movie_title || previousMovie !== playingMovie)) await load();
     const m = movies.find(x => x.id === state.movie_id), active = m && state.status !== 'stopped';
-    // Top-right spinner while the device downloads or transcodes a movie
-    // (with the transcode's percentage beside it); tapping it opens the
-    // activity panel (downloads, their queue and the transcode's progress).
-    const transcodingHere = state.transcoding_movie_id != null;
-    const tPct = transcodingHere && state.transcode_percent != null ? Math.floor(state.transcode_percent) + '%' : '';
-    const tMovie = transcodingHere && movies.find(x => x.id === state.transcoding_movie_id);
     const busyLabel = state.syncing_movie_title ? 'Downloading ' + state.syncing_movie_title
-      : transcodingHere ? 'Transcoding ' + (tMovie ? tMovie.title : 'a movie') + (tPct ? ' ' + tPct : '') + (state.transcode_paused ? ' (paused)' : '')
-      : '';
+      : state.server_preparing ? 'Waiting for the home server' : '';
     $('busy').classList.toggle('hidden', !busyLabel);
-    $('busyPct').textContent = state.syncing_movie_title ? '' : tPct + (tPct && state.transcode_paused ? ' ❚❚' : '');
     $('busy').title = busyLabel; $('busy').setAttribute('aria-label', busyLabel);
-    // The pulsing 480p chip on the movie being transcoded shows how far it is.
-    document.querySelectorAll('.chip480.active').forEach(chip => {chip.textContent = tPct ? '480p ' + tPct : '480p';});
     $('bar').classList.toggle('hidden', !active); $('hero').classList.toggle('hidden', !active);
     if (active) {
       $('heroTitle').textContent = m.title;
@@ -445,11 +422,6 @@ function renderActivity(a) {
     : d.bytes_done ? mb(d.bytes_done) : 'starting') : '';
   activityGroup(body, 'Downloading from home server', d ? [activityItem(d.title, dlDetail, dlPct ?? 0)] : [], 'Nothing downloading');
   activityGroup(body, 'Download queue', a.download_queue.map(t => activityItem(t, 'waiting')));
-  const t = a.transcoding;
-  if (t) {
-    const tDetail = (t.paused ? 'paused · ' : '') + (t.percent != null ? Math.floor(t.percent) + '%' : 'starting');
-    activityGroup(body, 'Transcoding on this player (only while idle and cool)', [activityItem(t.title, tDetail, t.percent ?? 0)]);
-  }
   const home = a.home_server;
   if (home) {
     const rows = home.preparing.map(m => activityItem(m.title,

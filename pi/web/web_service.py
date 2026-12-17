@@ -160,8 +160,7 @@ def _movie_payload(controller: PlaybackController, movie: Movie) -> dict:
         "duration_seconds": movie.duration_seconds,
         "description": None,
         "year": None,
-        # Not yet a 480p copy (the media server's, or one transcoded here):
-        # the page marks its poster.
+        # Legacy metadata indicating whether a 480p copy exists.
         "needs_transcoding": controller.library.needs_transcoding(movie.id),
         # Where playback would resume (0 = never played, or played to the
         # end) - the page draws a progress bar under movies watched partway.
@@ -339,16 +338,19 @@ async def _get_status(request: web.Request) -> web.Response:
     state = await controller.refresh_status()
     throttle = await get_throttle_status()
     online = await internet_reachable()
+    sync = controller.sync_activity
     return web.json_response({
+        "server_preparing": bool(sync and sync.reachable and sync.preparing),
         "status": state.status.name.lower(),
         "movie_id": state.movie_id,
         "position_seconds": state.position_seconds,
         "syncing_movie_title": controller.currently_syncing_movie_title,
         "update_status": controller.update_status,
         "thermal_note": controller.thermal_note,
-        "transcoding_movie_id": controller.currently_transcoding_movie_id,
-        "transcode_percent": controller.transcode_percent,
-        "transcode_paused": controller.transcode_paused,
+        # Preserve the local encoder fields for older clients.
+        "transcoding_movie_id": None,
+        "transcode_percent": None,
+        "transcode_paused": False,
         "poll_seconds": _poll_seconds(controller, state.status.name.lower() == "playing"),
         "cpu_temperature_celsius": cpu_temperature_celsius(),
         "under_voltage": throttle.under_voltage if throttle else None,
@@ -376,24 +378,10 @@ def _activity_payload(controller: PlaybackController) -> dict:
             "reached_at": activity.reached_at,
             "preparing": list(activity.preparing),
         }
-    transcoding = None
-    movie_id = controller.currently_transcoding_movie_id
-    movie = next((m for m in controller.movies if m.id == movie_id), None) if movie_id is not None else None
-    if movie is not None:
-        position = controller.transcode_position_seconds
-        duration = movie.duration_seconds
-        transcoding = {
-            "movie_id": movie.id,
-            "title": movie.title,
-            "position_seconds": position,
-            "duration_seconds": duration,
-            "percent": controller.transcode_percent,
-            "paused": controller.transcode_paused,
-        }
     return {
         "downloading": downloading,
         "download_queue": list(activity.queued) if activity else [],
-        "transcoding": transcoding,
+        "transcoding": None,
         "home_server": home_server,
         # Downloads carry on while a movie plays, slowed down.
         "paused_for_playback": not controller.is_idle,

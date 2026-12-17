@@ -117,24 +117,18 @@ def test_status_reports_currently_syncing_movie_title():
     assert data["syncing_movie_title"] == "Some Movie"
 
 
-def test_status_reports_this_players_transcode_progress():
+def test_legacy_local_transcode_fields_remain_idle():
     async def scenario():
         client, controller = await _make_client()
         try:
-            idle = await (await client.get("/api/status")).json()
-            controller.currently_transcoding_movie_id = 1
-            controller.transcode_position_seconds = 85.0
-            controller.transcode_paused = True
-            busy = await (await client.get("/api/status")).json()
-            return idle, busy
+            return await (await client.get("/api/status")).json()
         finally:
             await client.close()
 
-    idle, busy = asyncio.run(scenario())
-    assert idle["transcode_percent"] is None and idle["transcode_paused"] is False
-    assert busy["transcoding_movie_id"] == 1
-    assert busy["transcode_percent"] == 42.5
-    assert busy["transcode_paused"] is True
+    status = asyncio.run(scenario())
+    assert status["transcoding_movie_id"] is None
+    assert status["transcode_percent"] is None
+    assert status["transcode_paused"] is False
 
 
 def test_status_reports_cpu_temperature():
@@ -982,3 +976,24 @@ def test_activity_is_empty_when_nothing_is_happening(tmp_path):
         "downloading": None, "download_queue": [], "transcoding": None,
         "home_server": None, "paused_for_playback": False,
     }
+
+
+def test_status_shows_server_loader_only_while_reachable_and_preparing():
+    from player_app.services.home_sync_service import SyncActivity
+
+    async def scenario():
+        client, controller = await _make_client()
+        try:
+            sync = controller.sync_activity = SyncActivity(reachable=True)
+            for reachable, preparing, expected in [
+                (True, [], False),
+                (True, [{"title": "Alpha", "status": "needs_transcode"}], True),
+                (False, [{"title": "Alpha", "status": "needs_transcode"}], False),
+            ]:
+                sync.reachable, sync.preparing = reachable, preparing
+                data = await (await client.get("/api/status")).json()
+                assert data["server_preparing"] is expected
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())

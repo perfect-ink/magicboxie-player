@@ -4,8 +4,7 @@ from unittest.mock import AsyncMock, patch
 from player_app.services.wifi_provisioning import apply_wifi_credentials
 
 # Real nmcli subprocess creation is patched out so these tests don't depend
-# on real network hardware - matching how test_transcode_service.py patches
-# out ffmpeg rather than requiring a real encoder.
+# on real network hardware.
 _PATCH_TARGET = "player_app.services.wifi_provisioning.asyncio.create_subprocess_exec"
 
 

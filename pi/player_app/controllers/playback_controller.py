@@ -26,11 +26,6 @@ PLAYBACK_SAVE_INTERVAL_SECONDS = 5
 _DOWNLOAD_COLOR = (245, 197, 66)
 _TRANSCODE_COLOR = (90, 200, 250)
 _UPDATE_COLOR = (255, 255, 255)
-# How long the home server must stay out of reach before this device counts
-# as offline and transcodes on its own. Covers boot, when Wi-Fi gets 30
-# seconds to join a saved network and the server's name is retried every 15,
-# so a movie that's about to be downloaded isn't transcoded here first.
-HOME_SERVER_OFFLINE_SECONDS = 90
 
 
 class PlaybackController:
@@ -64,9 +59,6 @@ class PlaybackController:
         # it's still downloading (library._stable_id only ever runs against
         # files that already exist on disk).
         self.currently_syncing_movie_title: Optional[str] = None
-        # True while the home server has movies to download and this device
-        # is fetching them.
-        self.sync_busy: bool = False
         # HomeServerSync's SyncActivity (queue, bytes, home server's own
         # transcodes), set by main.py; None when home sync isn't running.
         self.sync_activity = None
@@ -78,55 +70,12 @@ class PlaybackController:
         self.status_message: Optional[str] = None
         # Set by ThermalService while the device is too hot (playback paused).
         self.thermal_note: Optional[str] = None
-        # Set/cleared by TranscodeService: the movie being re-encoded here,
-        # how far the encode has got, and whether it's paused (playing,
-        # downloading or too hot).
-        self.currently_transcoding_movie_id: Optional[int] = None
-        self.transcode_position_seconds: Optional[float] = None
-        self.transcode_paused: bool = False
         # Updated on every command (remote or local) - IdleDimService reads
         # this to know how long it's been since anything happened, so it
         # knows when to dim the idle screen. monotonic(), not wall-clock
         # time, since it only needs to measure elapsed duration and can't
         # be upset by clock adjustments.
         self.last_input_at: float = self._startup_input_at
-
-    @property
-    def home_server_has_work(self) -> bool:
-        """True while movies are downloading from the home server, or it is
-        reachable and still has movies for this device: queued to download,
-        or being made into the 480p copy this device downloads. Background
-        transcoding waits for all of that - downloads come first."""
-        if self.sync_busy:
-            return True
-        activity = self.sync_activity
-        return bool(activity and activity.reachable and (activity.queued or activity.preparing))
-
-    @property
-    def home_server_pending(self) -> bool:
-        """True while this device is still finding out whether the home
-        server is there: no check-in has finished yet, or it has been out of
-        reach for under HOME_SERVER_OFFLINE_SECONDS. Background transcoding
-        waits meanwhile, so boot doesn't start re-encoding a movie the media
-        server is about to supply before Wi-Fi has had a chance."""
-        activity = self.sync_activity
-        if activity is None or activity.reachable:
-            return False
-        since = activity.unreachable_since
-        return since is None or time.monotonic() - since < HOME_SERVER_OFFLINE_SECONDS
-
-    @property
-    def transcode_percent(self) -> Optional[float]:
-        """How far this player's own transcode has got (0-100), or None
-        while nothing is transcoding or its length isn't known yet."""
-        movie_id = self.currently_transcoding_movie_id
-        position = self.transcode_position_seconds
-        if movie_id is None or position is None:
-            return None
-        movie = next((m for m in self.movies if m.id == movie_id), None)
-        if movie is None or not movie.duration_seconds:
-            return None
-        return min(100.0, round(position / movie.duration_seconds * 100, 1))
 
     @property
     def activity_message(self) -> Optional[str]:
@@ -147,9 +96,8 @@ class PlaybackController:
     def idle_activity(self) -> Optional[IdleActivity]:
         """What the idle screen shows in place of the slideshow, in priority
         order: a software update being installed (the player restarts when
-        it's done), a download from the media server, a transcode on this
-        device, then the media server's own transcode of a movie this device
-        is waiting for, then downloads still waiting to start. None once
+        it's done), a download from the media server, then server preparation
+        and queued downloads. None once
         everything is done: the slideshow."""
         if self.is_updating:
             return IdleActivity("Updating", "Device software", None,
@@ -166,17 +114,6 @@ class PlaybackController:
                                 f"{queued} more to download" if queued else None,
                                 color=_DOWNLOAD_COLOR)
 
-        movie_id = self.currently_transcoding_movie_id
-        if movie_id is not None:
-            movie = next((m for m in self.movies if m.id == movie_id), None)
-            percent = None
-            position = self.transcode_position_seconds
-            if movie and movie.duration_seconds and position is not None:
-                percent = min(100, int(position * 100 // movie.duration_seconds))
-            return IdleActivity("Transcoding", movie.title if movie else "a movie", percent,
-                                "Paused until the device cools down" if self.transcode_paused else "On this player",
-                                movie_id=movie_id, color=_TRANSCODE_COLOR)
-
         if activity and activity.reachable and activity.preparing:
             preparing = activity.preparing
             item = next((p for p in preparing if p.get("status") == "transcoding"), preparing[0])
@@ -185,7 +122,7 @@ class PlaybackController:
             others = len(preparing) - 1
             detail = "On the media server" + (f", {others} more waiting" if others else ", downloads when ready")
             return IdleActivity(
-                "Transcoding" if transcoding else "Preparing",
+                "Transcoding" if transcoding else "Waiting for",
                 item.get("title") or "a movie",
                 int(percent) if transcoding and percent is not None else None,
                 detail,
@@ -201,12 +138,6 @@ class PlaybackController:
                                 "Waiting to start" + (f", {others} more after it" if others else ""),
                                 color=_DOWNLOAD_COLOR)
 
-        # Transcoding here is held back until the media server is known to
-        # be out of reach (see home_server_pending).
-        if self.home_server_pending and any(self.library.needs_transcoding(m.id) for m in self.movies):
-            return IdleActivity("Connecting", "Media server", None,
-                                "Downloads come first, then transcoding",
-                                color=_DOWNLOAD_COLOR)
         return None
 
     @property

@@ -188,3 +188,36 @@ def test_prepare_startup_imports_worker_modules_in_background():
         await asyncio.wait_for(preload, 2)
         assert await _prepare_startup(Library(), Player()) is None
     asyncio.run(scenario())
+
+
+def test_loader_cycles_then_clears_for_progress_and_playback():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from player_app.main import _run_loader
+    from player_app.views.player import MpvController
+
+    async def scenario():
+        started, stop = asyncio.Event(), asyncio.Event()
+        started.set()
+        player = MpvController()
+        player._command = AsyncMock()
+        activity = SimpleNamespace(percent=None)
+        controller = SimpleNamespace(player=player, idle_activity=activity, is_idle=True)
+        steps = iter([(True, None), (True, 5), (True, None), (False, None)])
+
+        async def tick(event, delay):
+            state = next(steps, None)
+            if state is None:
+                stop.set()
+            else:
+                controller.is_idle, activity.percent = state
+
+        with patch("player_app.main.is_standard_definition", return_value=True), \
+                patch("player_app.main.sleep_unless_stopped", tick):
+            await _run_loader(controller, stop, started)
+        calls = player._command.await_args_list
+        assert [c.args[2] for c in calls] == ["ass-events", "ass-events", "none", "ass-events", "none"]
+        assert calls[0].args[3] != calls[1].args[3]
+        assert len(calls[0].args[3].splitlines()) == 3
+
+    asyncio.run(scenario())

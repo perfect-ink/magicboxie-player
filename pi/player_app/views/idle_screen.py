@@ -117,8 +117,8 @@ _ACTIVITY_TRACK = (60, 60, 60)
 @dataclass(frozen=True)
 class IdleActivity:
     """What the device is busy with while idle, drawn full-screen on the TV
-    output in place of the slideshow: downloading from the media server,
-    transcoding here, or waiting on the media server's own transcode."""
+    output in place of the slideshow: updating, downloading, or waiting
+    for the media server to prepare a movie."""
     heading: str
     title: str
     percent: Optional[int] = None
