@@ -8,8 +8,6 @@ import zlib
 import threading
 import time
 
-from PIL import Image
-
 from ..storage import atomic_write, publish_file, read_dict, write_json
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -92,6 +90,7 @@ class MovieLibrary:
         lookups."""
         self._thumbnail_dir.mkdir(parents=True, exist_ok=True)
         self._id_by_filename = self._load_id_map()
+        known_ids = len(self._id_by_filename)
         cache_path = self._thumbnail_dir / "scan_cache.json"
         cache = read_dict(cache_path)
         updated_cache = {}
@@ -144,8 +143,12 @@ class MovieLibrary:
         self._paths = paths
         self._thumbnail_paths = thumbnail_paths
         self._metadata = metadata
-        self._save_id_map()
-        write_json(cache_path, updated_cache)
+        # A scan only adds IDs. Avoid two file and directory fsync pairs
+        # on every warm boot when the SD card already holds these values.
+        if len(self._id_by_filename) != known_ids:
+            self._save_id_map()
+        if updated_cache != cache:
+            write_json(cache_path, updated_cache)
         logger.info("Scanned %d movie(s) in %s", len(movies), self.root)
         return movies
 
@@ -307,6 +310,7 @@ class MovieLibrary:
 
     @staticmethod
     def _valid_thumbnail(path: Path) -> bool:
+        from PIL import Image
         try:
             with Image.open(path) as image:
                 image.verify()

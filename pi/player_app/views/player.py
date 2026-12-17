@@ -155,8 +155,10 @@ class MpvController:
 
         self._reader, self._writer = await asyncio.open_unix_connection(self._socket_path)
         self._listen_task = asyncio.create_task(self._listen())
-        for name, value in PLAYBACK_TUNING.items():
-            await self._command("set_property", name, value)
+        # Each reply has a request ID. Send independent settings together,
+        # then wait for every reply before loading the first movie.
+        await asyncio.gather(*(self._command("set_property", name, value)
+                               for name, value in PLAYBACK_TUNING.items()))
 
     async def _log_stderr(self) -> None:
         assert self._process is not None and self._process.stderr is not None
@@ -179,6 +181,7 @@ class MpvController:
 
     async def _listen(self) -> None:
         assert self._reader is not None
+        first_load = True
         while True:
             line = await self._reader.readline()
             if not line:
@@ -187,6 +190,9 @@ class MpvController:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if first_load and message.get("event") == "file-loaded":
+                logger.info("Startup: mpv loaded its first file")
+                first_load = False
             if message.get("event") == "file-loaded" or (
                 message.get("event") == "end-file" and message.get("reason") in ("eof", "error")
             ):

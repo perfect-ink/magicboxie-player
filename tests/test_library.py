@@ -114,3 +114,20 @@ def test_movie_id_survives_a_collision_being_freed_up_by_another_file_going_away
     second_id_after = next(m for m in library.movies if m.title == "second").id
     assert second_id_after == second_id_before
 
+
+
+def test_unchanged_boot_scan_does_not_rewrite_sd_card_caches(tmp_path):
+    from unittest.mock import patch
+
+    (tmp_path / "Example.mp4").write_bytes(b"movie")
+    library = MovieLibrary(tmp_path, thumbnail_dir=tmp_path / "thumbnails")
+    with patch.object(library, "_probe_duration", return_value=123), \
+            patch.object(library, "_ensure_thumbnail", return_value=None):
+        library.scan()
+    with patch("player_app.models.library.write_json") as write:
+        library.scan(fast=True)
+        write.assert_not_called()
+        assert library.movies[0].duration_seconds == 123
+        (tmp_path / "New.mp4").write_bytes(b"movie")
+        library.scan(fast=True)
+        write.assert_called_once()

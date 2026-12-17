@@ -15,7 +15,7 @@ def test_library_preparation_overlaps_player_start():
         player_started = threading.Event()
         scan_finished = threading.Event()
 
-        class Library:
+        class Library(FakeLibrary):
             def cleanup_partial_files(self):
                 assert player_started.wait(1)
 
@@ -171,7 +171,7 @@ def test_workers_wait_for_background_imports_and_skip_after_stop():
 
 def test_prepare_startup_imports_worker_modules_in_background():
     async def scenario():
-        class Library:
+        class Library(FakeLibrary):
             def cleanup_partial_files(self):
                 pass
 
@@ -182,11 +182,12 @@ def test_prepare_startup_imports_worker_modules_in_background():
             async def start(self):
                 pass
 
-        preload = await asyncio.wait_for(
+        _, preload = await asyncio.wait_for(
             _prepare_startup(Library(), Player(), preload_modules=("json", "no_such_module_here")), 2)
         assert preload is not None
         await asyncio.wait_for(preload, 2)
-        assert await _prepare_startup(Library(), Player()) is None
+        _, preload = await _prepare_startup(Library(), Player())
+        assert preload is None
     asyncio.run(scenario())
 
 
@@ -219,5 +220,54 @@ def test_loader_cycles_then_clears_for_progress_and_playback():
         assert [c.args[2] for c in calls] == ["ass-events", "ass-events", "none", "ass-events", "none"]
         assert calls[0].args[3] != calls[1].args[3]
         assert len(calls[0].args[3].splitlines()) == 3
+
+    asyncio.run(scenario())
+
+
+def test_first_catalog_is_rendered_while_mpv_starts_and_shown_once(tmp_path):
+    from player_app.main import _run_library_scan
+
+    async def scenario():
+        rendered = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def render(*args, **kwargs):
+            loop.call_soon_threadsafe(rendered.set)
+            return tmp_path / "catalog.png"
+
+        class Player(FakeMpv):
+            async def start(self):
+                await asyncio.wait_for(rendered.wait(), 2)
+                assert self.shown_image_path is None
+
+        class Library(FakeLibrary):
+            def cleanup_partial_files(self):
+                pass
+
+            def scan(self, *, fast=False):
+                return self.movies
+
+        player = Player()
+        with patch("player_app.controllers.playback_controller.render_idle_screen", side_effect=render) as draw, \
+                patch.object(player, "show_image", wraps=player.show_image) as show:
+            controller, _ = await _prepare_startup(Library(), player, state_path=tmp_path / "state.json")
+            await _run_library_scan(controller, asyncio.Event(), asyncio.Event(), prepared=True)
+            draw.assert_called_once()
+            show.assert_awaited_once_with(tmp_path / "catalog.png")
+
+    asyncio.run(scenario())
+
+
+def test_preparing_startup_skips_render_for_saved_playback(tmp_path):
+    async def scenario():
+        path = tmp_path / "state.json"
+        path.write_text('{"movie_id": 1, "position_seconds": 55, "paused": false}')
+        player = FakeMpv()
+        controller = PlaybackController(FakeLibrary(), player, path)
+        with patch("player_app.controllers.playback_controller.render_idle_screen") as draw:
+            await controller.prepare_startup_screen()
+            await controller.resume_on_startup()
+            draw.assert_not_called()
+            assert player.position == 55
 
     asyncio.run(scenario())

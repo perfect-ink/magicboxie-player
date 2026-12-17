@@ -169,15 +169,11 @@ async def _run() -> None:
     stopped = None
     preload = None
     try:
-        preload = await _prepare_startup(library, player, preload_modules=_WORKER_MODULES)
+        controller, preload = await _prepare_startup(
+            library, player, preload_modules=_WORKER_MODULES, state_path=PLAYBACK_STATE_PATH)
         _log_startup("mpv and library ready")
-        from .controllers.playback_controller import PlaybackController
-        controller = await run_io(PlaybackController, library, player, state_path=PLAYBACK_STATE_PATH)
         if stop_event.is_set():
             return
-        if HOME_SERVER_URL:
-            from .services.home_sync_service import SyncActivity
-            controller.sync_activity = SyncActivity()
 
         def after_startup(start: Callable[[], Awaitable[None]]) -> Awaitable[None]:
             return _start_after_startup(start, startup_decided, preload, stop_event)
@@ -227,23 +223,26 @@ async def _run() -> None:
 
 
 async def _prepare_startup(library: MovieLibrary, player: MpvController,
-                           preload_modules: Sequence[str] = ()) -> Optional[asyncio.Task]:
-    """Overlap mpv/HDMI setup with recovery and the lightweight library scan.
-
-    Once the library is ready, and usually while mpv is still starting,
-    preload_modules start importing in a thread. Returns that import's task
-    (None if there was nothing to import) for the workers to wait on."""
+                           preload_modules: Sequence[str] = (), *,
+                           state_path: Optional[Path] = None) -> tuple[PlaybackController, Optional[asyncio.Task]]:
+    """Use mpv startup time for the fast scan, state and first idle page."""
     preload: Optional[asyncio.Task] = None
 
     async def prepare_library():
         nonlocal preload
         await asyncio.to_thread(_import_quietly, (_CONTROLLER_MODULE,))
+        from .controllers.playback_controller import PlaybackController
         await run_io(library.cleanup_partial_files)
         await run_io(library.scan, fast=True)
+        controller = await run_io(PlaybackController, library, player, state_path=state_path)
         if preload_modules:
             preload = asyncio.create_task(asyncio.to_thread(_import_quietly, preload_modules))
+        await controller.prepare_startup_screen()
+        return controller
 
-    tasks = [asyncio.create_task(player.start()), asyncio.create_task(prepare_library())]
+    player_task = asyncio.create_task(player.start())
+    library_task = asyncio.create_task(prepare_library())
+    tasks = [player_task, library_task]
     try:
         await asyncio.gather(*tasks)
     except BaseException:
@@ -254,7 +253,7 @@ async def _prepare_startup(library: MovieLibrary, player: MpvController,
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-    return preload
+    return library_task.result(), preload
 
 
 async def _start_after_startup(start: Callable[[], Awaitable[None]], startup_decided: asyncio.Event,
@@ -324,11 +323,7 @@ async def _run_mdns(stop_event: asyncio.Event) -> None:
 
 async def _run_library_scan(controller: PlaybackController, stop_event: asyncio.Event,
                             startup_decided: asyncio.Event, *, prepared: bool = False) -> None:
-    """Scan without blocking transports, then resume the last movie unless input arrived.
-
-    The idle screen is not drawn at startup: rendering it competes for the
-    weak CPU with the resume of the previous movie, which is what should
-    reach the screen first. It is drawn only once resuming has been ruled out."""
+    """Resume a saved movie first, then fill in missing metadata while idle."""
     try:
         if not prepared:
             await run_io(controller.library.scan, fast=True)
@@ -343,13 +338,16 @@ async def _run_library_scan(controller: PlaybackController, stop_event: asyncio.
             _log_startup("resumed the last movie" if not controller.is_idle else "nothing to resume")
     finally:
         startup_decided.set()
-    if controller.is_idle and not stop_event.is_set():
-        await _show_idle_screen_logging_errors(controller)
+    # resume_on_startup already displayed the catalog if idle.
     # Probes and frame grabs can wait until the user stops playback.
     while not stop_event.is_set():
         if controller.is_idle:
+            def visible_library():
+                return [(movie, controller.library.thumbnail_path_for(movie.id)) for movie in controller.movies]
+
+            before = visible_library()
             await run_io(controller.library.scan)
-            if controller.is_idle and not stop_event.is_set():
+            if controller.is_idle and not stop_event.is_set() and before != visible_library():
                 await _show_idle_screen_logging_errors(controller)
             return
         await sleep_unless_stopped(stop_event, 5)

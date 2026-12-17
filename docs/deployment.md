@@ -297,10 +297,11 @@ The footer shows download progress or the movie the media server is
 preparing. These tasks continue while the catalog rotates. Software
 installation uses the full screen, followed by the logo during restart.
 
-After a reboot the daemon resumes the last movie at its saved position as
-fast as it can. It does not draw the idle screen at startup, since rendering
-it competes for CPU with loading the movie; the idle screen is drawn only
-when nothing is resumed (or a pending update blocks playback). Internet and
+During boot the player scans the library while mpv starts. If a movie
+can resume, the player skips rendering the catalog. Otherwise it prepares
+the first page during mpv startup and displays it once mpv is ready.
+The full scan refreshes the page only when movies or thumbnails change.
+Internet and
 update checks run in parallel in the background: `magicboxie-boot-update`
 tries for the first 30 seconds at idle priority, and never delays playback.
 An update installs as soon as it is found: the daemon stops the movie, the
