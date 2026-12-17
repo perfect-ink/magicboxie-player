@@ -468,6 +468,28 @@ def test_check_in_waits_for_the_home_servers_480p_copy(tmp_path):
     assert sync.activity.queued == []
 
 
+def test_check_in_skips_pending_copy_and_downloads_next_ready_movie(tmp_path):
+    library = _library(tmp_path)
+    started = []
+    sync = HomeServerSync(library, BASE_URL, "secret", on_progress=started.append)
+    with aioresponses() as mocked:
+        mocked.post(f"{BASE_URL}/devices/register", payload={
+            "Items": [
+                {"Id": "1", "Name": "Alpha", "MagicBoxiePlayerStatus": "pending"},
+                {"Id": "2", "Name": "Beta", "MagicBoxiePlayerStatus": "ready"},
+            ],
+            "MagicBoxiePreparing": [{"Name": "Alpha", "Status": "needs_transcode"}],
+        })
+        mocked.get(f"{BASE_URL}/devices/videos/2/player", body=b"ready-copy")
+        asyncio.run(sync.check_in())
+        assert len(mocked.requests) == 2  # registration and Beta only
+
+    assert started == ["Beta", None]
+    assert (library.root / "Beta.mp4").read_bytes() == b"ready-copy"
+    assert sync.activity.queued == []
+    assert sync.activity.preparing[0]["title"] == "Alpha"
+
+
 def test_check_in_downloads_the_full_file_when_the_480p_copy_failed(tmp_path):
     library = _library(tmp_path)
     sync = HomeServerSync(library, BASE_URL, "secret")
