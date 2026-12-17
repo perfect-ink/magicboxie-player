@@ -150,7 +150,7 @@ $('catalog').addEventListener('click', async event => {
 async function status() {
   try {
     const previous = state.syncing_movie_title, previousMovie = state.status === 'stopped' ? null : state.movie_id;
-    state = await api('/api/status'); showCatalog(state.catalog); $('conn').textContent = state.thermal_note || 'Connected';
+    state = await api('/api/status'); showCatalog(state.catalog); updateKids(); $('conn').textContent = state.thermal_note || 'Connected';
     stopTicker();
     // Refresh the library after downloads and playback changes.
     const playingMovie = state.status === 'stopped' ? null : state.movie_id;
@@ -172,7 +172,7 @@ async function status() {
   } catch (error) {$('conn').textContent = 'Waiting for device…';}
 }
 async function load() {
-  try {movies = await api('/api/movies');} catch (error) {$('grid').textContent = 'Could not load movies. Reload this page to try again.'; return;}
+  try {movies = await api('/api/movies'); renderKidChoices();} catch (error) {$('grid').textContent = 'Could not load movies. Reload this page to try again.'; return;}
   render();
 }
 // Poll gently: not at all while the tab is hidden, and less often while a
@@ -512,3 +512,35 @@ async function uploadFiles(files) {
 }
 $('upload').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', () => {uploadFiles(Array.from($('file').files)); $('file').value = '';});
+
+function updateKids() {
+  const count = movies.filter(m => m.kid_movie === true).length;
+  $('kidCount').textContent = count;
+  $('kidShuffle').disabled = !state.kid_mode && !count;
+  $('kidShuffle').textContent = state.kid_mode ? 'Stop Kid Mode' : 'Shuffle kids';
+  $('kidShuffle').classList.toggle('red', !!state.kid_mode);
+}
+$('kidShuffle').addEventListener('click', () => command(state.kid_mode ? 'stop' : 'shuffle_kids'));
+function renderKidChoices() {
+  updateKids();
+  $('kidChoices').replaceChildren(...movies.map(m => {
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = m.kid_movie === true;
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      try {
+        const saved = await api('/api/movies/' + m.id + '/metadata', {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kid_movie:box.checked})
+        });
+        m.kid_movie = saved.kid_movie;
+        updateKids();
+      } catch (error) {
+        box.checked = !box.checked;
+        $('toast').textContent = error.message;
+      } finally { box.disabled = false; }
+    });
+    label.append(box, m.title + (m.year ? ' (' + m.year + ')' : ''));
+    return label;
+  }));
+}

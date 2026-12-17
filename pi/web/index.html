@@ -20,6 +20,12 @@
 <span id="tvPage"></span>
 <button class="btn" data-page="next" aria-label="Next TV page">→</button>
 </nav>
+<section class="kids" aria-label="Kid Mode">
+<div class="sectionhead"><h2>Kid Mode</h2><button class="btn small" id="kidShuffle" disabled>Shuffle kids</button></div>
+<details id="kidPicker"><summary>Choose movies · <span id="kidCount">0</span> selected</summary>
+<p>Shuffle plays each checked movie once. Stop or play another movie to exit Kid Mode.</p>
+<div id="kidChoices"></div></details>
+</section>
 <input id="search" type="search" placeholder="Search movies" aria-label="Search movies" autocomplete="off">
 <div class="sectionhead"><h2>Movies</h2>
 <button id="viewMode" class="btn small" type="button" aria-controls="grid" aria-label="Switch to list view">

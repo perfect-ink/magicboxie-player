@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -33,6 +34,7 @@ class PlaybackController:
         self.library = library
         self.player = player
         self._current_movie_id: Optional[int] = None
+        self._kid_queue: Optional[list[int]] = None
         self._playback_lock: Optional[asyncio.Lock] = None
         self._render_lock: Optional[asyncio.Lock] = None
         self._startup_input_at = time.monotonic()
@@ -172,12 +174,32 @@ class PlaybackController:
         down, so they don't compete with playback decode on the single core."""
         return self._current_movie_id is None
 
+    @property
+    def kid_mode(self) -> bool:
+        return self._kid_queue is not None
+
+    def _kid_ids(self):
+        return {m.id for m in self.movies if self.library.metadata_for(m.id).get("kid_movie") is True}
+
+    async def shuffle_kids(self) -> bool:
+        async with self._lock:
+            queue = list(self._kid_ids())
+            if not queue:
+                return False
+            random.shuffle(queue)
+            self.last_input_at = time.monotonic()
+            await self._handle_command(Command(Opcode.SELECT_MOVIE, queue.pop()), from_start=True)
+            self._kid_queue = queue
+            return True
+
     async def handle_command(self, cmd: Command, from_start: bool = False) -> None:
         """from_start: a SELECT_MOVIE plays from the beginning instead of
         resuming at the movie's saved position (the web page's "Play from
         beginning")."""
         self.last_input_at = time.monotonic()
         async with self._lock:
+            if cmd.opcode == Opcode.SELECT_MOVIE:
+                self._kid_queue = None
             await self._handle_command(cmd, from_start)
 
     async def _handle_command(self, cmd: Command, from_start: bool = False) -> None:
@@ -300,6 +322,7 @@ class PlaybackController:
         there). After an update restart the device resumes that movie; one
         the user stopped is not resumed at boot, the slideshow shows instead.
         Only one that played to its end or failed is forgotten."""
+        self._kid_queue = None
         movie_id = self._current_movie_id
         if movie_id is not None and not (self.player.finished or self.player.failed or self.player.loading):
             position = await self.player.get_position()
@@ -370,13 +393,21 @@ class PlaybackController:
         if self.player.finished:
             previous_movie_id = self._current_movie_id
             await run_io(self._set_position, previous_movie_id, 0)
-            # Do not save the last frame again; return to the idle screen.
             self._current_movie_id = None
+            if self._kid_queue:
+                # Recheck approvals and deletions before every transition.
+                eligible = self._kid_ids()
+                while self._kid_queue:
+                    next_id = self._kid_queue.pop()
+                    if next_id in eligible:
+                        await self._handle_command(Command(Opcode.SELECT_MOVIE, next_id), from_start=True)
+                        return PlaybackState(status=PlaybackStatus.PLAYING, movie_id=next_id, position_seconds=0)
             await self._stop_and_show_idle_screen()
             return PlaybackState.idle()
 
         idle = await self.player.get_idle()
         if idle:
+            self._kid_queue = None
             self._current_movie_id = None
             await run_io(self._clear_playback_state)
             return PlaybackState.idle()

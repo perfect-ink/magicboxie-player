@@ -687,3 +687,30 @@ def test_save_position_now_writes_the_exact_position_for_every_movie(tmp_path):
     positions = json.loads((tmp_path / "movie_positions.json").read_text())
     assert positions == {"0": 30, "1": 55}
     assert json.loads(state_path.read_text())["position_seconds"] == 55
+
+
+def test_kid_shuffle_plays_once_and_rechecks_approvals():
+    async def scenario():
+        library = FakeLibrary()
+        player = FakeMpv()
+        controller = PlaybackController(library, player)
+        for movie_id in (0, 1):
+            library.save_metadata(movie_id, kid_movie=True)
+        assert await controller.shuffle_kids()
+        first = (await controller.refresh_status()).movie_id
+        player.finished = True
+        second = (await controller.refresh_status()).movie_id
+        assert {first, second} == {0, 1}
+        player.finished = True
+        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
+        assert not controller.kid_mode
+        assert await controller.shuffle_kids()
+        first = (await controller.refresh_status()).movie_id
+        library.save_metadata(1 - first, kid_movie=False)
+        player.finished = True
+        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
+        assert await controller.shuffle_kids()
+        await controller.handle_command(Command(Opcode.STOP))
+        assert not controller.kid_mode
+
+    asyncio.run(scenario())

@@ -25,7 +25,7 @@ from player_app.models.library import VIDEO_EXTENSIONS
 from player_app.models.protocol import API_VERSION, Command, Movie, Opcode
 from player_app.util import cpu_temperature_celsius, get_throttle_status, internet_reachable, local_ip
 
-_METADATA_FIELDS = ("title", "description", "year", "duration_seconds")
+_METADATA_FIELDS = ("title", "description", "year", "duration_seconds", "kid_movie")
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +326,11 @@ async def _post_metadata(request: web.Request) -> web.Response:
             except (TypeError, ValueError):
                 return web.json_response({"error": f"{key} must be an integer"}, status=400)
 
+    if "kid_movie" in payload:
+        if type(payload["kid_movie"]) is not bool:
+            return web.json_response({"error": "kid_movie must be a boolean"}, status=400)
+        fields["kid_movie"] = payload["kid_movie"]
+
     if not fields:
         return web.json_response(
             {"error": f"body must include at least one of: {', '.join(_METADATA_FIELDS)}"}, status=400
@@ -343,6 +348,7 @@ async def _get_status(request: web.Request) -> web.Response:
     sync = controller.sync_activity
     return web.json_response({
         "catalog": _catalog_status(controller),
+        "kid_mode": controller.kid_mode,
         "server_preparing": bool(sync and sync.reachable and sync.preparing),
         "status": state.status.name.lower(),
         "movie_id": state.movie_id,
@@ -421,6 +427,10 @@ async def _post_command(request: web.Request) -> web.Response:
     controller = request.app[_CONTROLLER_KEY]
     payload = await request.json()
     opcode_name = str(payload.get("opcode", "")).lower()
+    if opcode_name == "shuffle_kids":
+        if not await controller.shuffle_kids():
+            return web.json_response({"error": "Choose movies for Kid Mode first."}, status=409)
+        return web.json_response({"ok": True})
     opcode = _OPCODE_BY_NAME.get(opcode_name)
     if opcode is None:
         return web.json_response({"error": f"unknown opcode {opcode_name!r}"}, status=400)

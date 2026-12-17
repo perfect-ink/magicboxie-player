@@ -1020,3 +1020,26 @@ def test_tv_paging_wraps_and_holds_manual_selection():
             await client.close()
 
     asyncio.run(scenario())
+
+
+def test_kid_shuffle_requires_explicit_approval_and_never_falls_back():
+    async def scenario():
+        client, controller = await _make_client()
+        try:
+            async def shuffle():
+                return await client.post("/api/command", json={"opcode": "shuffle_kids"})
+
+            assert (await shuffle()).status == 409
+            url = "/api/movies/1/metadata"
+            assert (await client.post(url, json={"kid_movie": "false"})).status == 400
+            assert (await client.post(url, json={"kid_movie": True})).status == 200
+            assert (await shuffle()).status == 200
+            assert controller.kid_mode
+            assert (await controller.refresh_status()).movie_id == 1
+            controller.player.finished = True
+            assert (await controller.refresh_status()).status == protocol.PlaybackStatus.STOPPED
+            assert not controller.kid_mode
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())
