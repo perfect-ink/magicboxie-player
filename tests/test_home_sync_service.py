@@ -615,3 +615,17 @@ def test_router_name_never_gets_password(tmp_path, monkeypatch):
         assert asyncio.run(sync.check_in_if_resolved())
         assert len(mocked.requests) == 1
         assert not sync.activity.reachable
+
+
+def test_legacy_service_uses_current_names(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, call
+    resolve = AsyncMock(side_effect=[False, False, True])
+    monkeypatch.setattr("player_app.services.home_sync_service.host_resolves", resolve)
+    sync = HomeServerSync(_library(tmp_path), "http://magicboxie.lan", "secret")
+    with aioresponses() as mocked:
+        mocked.post("http://homepi.lan/devices/register", payload={"Items": []})
+        assert asyncio.run(sync.check_in_if_resolved())
+        assert sync.activity.reachable
+        assert resolve.await_args_list == [call("http://magicboxie.lan"),
+                                           call("http://magicboxie.local"),
+                                           call("http://homepi.lan")]

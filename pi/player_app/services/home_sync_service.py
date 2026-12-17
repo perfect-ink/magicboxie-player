@@ -141,18 +141,23 @@ class HomeServerSync:
             await self.check_in()
             return True
 
-        # The home router also knows the server by its DHCP hostname.
-        # Only use its password-free device routes on this alternate name.
-        if self._base_url == "http://magicboxie.local" and await host_resolves("http://homepi.lan"):
-            logger.info("Home server check-in: mDNS failed, using homepi.lan")
-            self._base_url = "http://homepi.lan"
-            try:
-                await self.check_in()
-            finally:
-                self._base_url = "http://magicboxie.local"
-            return True
+        # A rootless update leaves older systemd units pointing at
+        # magicboxie.lan. Try the current names for either shipped default.
+        defaults = ("http://magicboxie.lan", "http://magicboxie.local")
+        if self._configured_url in defaults:
+            for url in ("http://magicboxie.local", "http://homepi.lan"):
+                if url == self._configured_url or not await host_resolves(url):
+                    continue
+                logger.info("Home server check-in: %s unresolved, using %s", self._configured_url, url)
+                self._base_url = url
+                try:
+                    await self.check_in()
+                finally:
+                    self._base_url = self._configured_url
+                return True
 
-        logger.info("Home server check-in: server name did not resolve")
+        logger.info("Home server check-in: no address found for %s", self._configured_url if
+                    self._configured_url in defaults else "custom server")
         self.activity.mark_unreachable()
         return False
 
