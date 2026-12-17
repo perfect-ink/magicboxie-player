@@ -16,6 +16,7 @@ import time
 from typing import Dict, Set
 
 from ..controllers.playback_controller import PlaybackController
+from ..display import is_standard_definition
 
 logger = logging.getLogger(__name__)
 
@@ -92,12 +93,14 @@ class KeyboardService:
             async for event in device.async_read_loop():
                 if event.type != evdev.ecodes.EV_KEY or event.value != 1:
                     continue
-                # Any keypress counts as "input" for IdleDimService, even
-                # though only Escape actually does something.
+                # Any keypress counts as input for IdleDimService.
                 self._controller.last_input_at = time.monotonic()
                 if event.code == evdev.ecodes.KEY_ESC:
                     logger.info("Escape pressed - quitting the player app")
                     self._stop_event.set()
+                elif is_standard_definition() and event.code in (evdev.ecodes.KEY_LEFT, evdev.ecodes.KEY_RIGHT):
+                    step = 1 if event.code == evdev.ecodes.KEY_RIGHT else -1
+                    await self._controller.advance_slideshow(step, manual=True)
         except OSError:
             # Most likely unplugged - drop it so a later rescan can pick it
             # back up if it's reconnected (possibly at a different path).

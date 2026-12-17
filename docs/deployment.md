@@ -273,7 +273,7 @@ paused or stopped, and across updates and reboots. A movie that was playing
 or paused (including one the player quit on with Escape, or one an update
 stopped) resumes at boot; a paused one comes back paused on its last frame.
 A movie stopped from the web page or the app does not resume at boot: the
-device starts on the idle screen, where its slide shows a progress bar and
+device starts on the idle screen, where its poster shows a progress bar and
 selecting it resumes at the saved position. Only a movie that played to its
 end, failed, or no longer exists is forgotten.
 
@@ -283,22 +283,18 @@ From power-on the boot loader (`splash.py`) shows the MB logo (the apps' mark) a
 three animated dots until the player puts its first picture up, and brings the logo back
 whenever the player restarts (after a self-update or a crash).
 
-On the 720x480 TV output the idle screen shows, in order of priority:
+On a 720×480 TV the idle screen shows two rows of five posters per page, with a page
+counter and two lines for each title. A red bar marks where playback will
+resume. The catalog advances every eight seconds and wraps to the first page.
 
-1. **Updating** while a software update installs; the logo follows while the
-   player restarts.
-2. **Downloading** a movie from the media server, with a progress bar and how
-   many more are queued.
-3. **Transcoding** on the media server: a movie this player is waiting for,
-   while the media server is reachable.
-4. **Connecting** to the media server, after boot while movies still need a
-   copy for this player. Transcoding here waits until the media server has
-   been out of reach for 90 seconds, so a movie it is about to supply is not
-   re-encoded first.
-5. Otherwise the poster slideshow. Movies stopped partway have a red
-   progress bar along the bottom of the poster.
+Use the TV page arrows on the player's web page or the keyboard's left and
+right arrows to browse. Manual navigation holds the page for at least 24
+seconds. These controls only appear on the web page when the TV is idle
+and there is more than one page. HD output keeps its existing grid.
 
-The activity screens refresh their progress with each slideshow tick.
+The footer shows download progress or the movie the media server is
+preparing. These tasks continue while the catalog rotates. Software
+installation uses the full screen, followed by the logo during restart.
 
 After a reboot the daemon resumes the last movie at its saved position as
 fast as it can. It does not draw the idle screen at startup, since rendering

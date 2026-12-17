@@ -85,7 +85,7 @@ HOME_SERVER_BUSY_RETRY_SECONDS = 10
 # While the server's name does not resolve (not on the home network), look
 # again this often, so a sync starts soon after joining that network.
 HOME_SERVER_RESOLVE_RETRY_SECONDS = 15
-# How long each movie stays up in the SD idle screen's slideshow.
+# How long each page stays up in the SD idle screen's slideshow.
 SLIDESHOW_SECONDS = 8
 
 # Imported (with Pillow) in a thread while mpv brings up HDMI, instead of
@@ -382,7 +382,7 @@ async def _run_loader(controller: PlaybackController, stop_event: asyncio.Event,
         visible = activity is not None and activity.percent is None
         try:
             if visible:
-                await controller.player.show_loader(frame)
+                await controller.player.show_loader(frame, footer=bool(controller.movies) and not activity.fullscreen)
                 frame += 1
             elif frame:
                 await controller.player.show_loader(None)
@@ -394,8 +394,7 @@ async def _run_loader(controller: PlaybackController, stop_event: asyncio.Event,
 
 async def _run_slideshow(controller: PlaybackController, stop_event: asyncio.Event,
                          startup_decided: asyncio.Event) -> None:
-    """On the 720x480 TV output the idle screen shows one movie at a time;
-    step through them while nothing is playing. HD keeps its static grid."""
+    """Rotate catalog pages while the TV is idle. HD keeps its static grid."""
     if not is_standard_definition():
         return
     await startup_decided.wait()

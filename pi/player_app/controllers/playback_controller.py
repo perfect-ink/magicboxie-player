@@ -10,7 +10,7 @@ from typing import List, Optional
 
 from ..update_status import MESSAGES as UPDATE_MESSAGES, read_status
 from ..storage import read_dict, run_io, write_json
-from ..views.idle_screen import IdleActivity, render_idle_screen
+from ..views.idle_screen import IdleActivity, catalog_pages, render_idle_screen
 from ..models.library import MovieLibrary
 from ..views.player import MpvController
 from ..models.protocol import Command, Movie, Opcode, PlaybackState, PlaybackStatus
@@ -51,8 +51,9 @@ class PlaybackController:
         self._positions = {key: value for key, value in raw_positions.items()
                            if key.isdecimal() and type(value) is int and 0 <= value <= 0xFFFFFFFF}
         self._software_update_phase = None
-        # Which movie the SD idle screen's slideshow is on (see idle_screen.py).
+        # Manual paging holds the selected TV page for a few rotations.
         self.slide_index = 0
+        self._hold_page_until = 0.0
 
         # Set/cleared by HomeServerSync, read by web_service.py's /api/status
         # A title, not an id: the movie doesn't have a local id yet while
@@ -94,14 +95,14 @@ class PlaybackController:
 
     @property
     def idle_activity(self) -> Optional[IdleActivity]:
-        """What the idle screen shows in place of the slideshow, in priority
+        """What the idle screen shows for background activity, in priority
         order: a software update being installed (the player restarts when
         it's done), a download from the media server, then server preparation
         and queued downloads. None once
         everything is done: the slideshow."""
         if self.is_updating:
             return IdleActivity("Updating", "Device software", None,
-                                "MagicBoxie restarts when it's done", color=_UPDATE_COLOR)
+                                "MagicBoxie restarts when it's done", color=_UPDATE_COLOR, fullscreen=True)
 
         activity = self.sync_activity
         title = self.currently_syncing_movie_title
@@ -122,16 +123,14 @@ class PlaybackController:
             others = len(preparing) - 1
             detail = "On the media server" + (f", {others} more waiting" if others else ", downloads when ready")
             return IdleActivity(
-                "Transcoding" if transcoding else "Waiting for",
+                "Transcoding" if transcoding else "Waiting for Media Server to convert",
                 item.get("title") or "a movie",
                 int(percent) if transcoding and percent is not None else None,
                 detail,
                 color=_TRANSCODE_COLOR,
             )
 
-        # Work that's waiting rather than running - downloads between
-        # check-ins - still isn't "everything done", so it keeps the card up
-        # instead of dropping back to the slideshow.
+        # Keep queued downloads visible between check-ins.
         if activity and activity.reachable and activity.queued:
             others = len(activity.queued) - 1
             return IdleActivity("Downloading", activity.queued[0], None,
@@ -241,14 +240,20 @@ class PlaybackController:
             if self.is_idle:
                 await self.player.show_image(image_path)
 
-    async def advance_slideshow(self) -> None:
-        """Steps the SD idle screen on to the next movie's slide. While a
-        download or transcode is shown instead, stays put and just redraws,
-        which keeps its progress bar current."""
-        if not self.is_idle:
+    @property
+    def catalog_page_count(self) -> int:
+        return catalog_pages(len(self.movies))
+
+    async def advance_slideshow(self, step: int = 1, *, manual: bool = False) -> None:
+        """Rotate catalog pages, keeping background activity in the footer."""
+        if not self.is_idle or self.is_updating:
             return
-        if self.idle_activity is None:
-            self.slide_index = (self.slide_index + 1) % max(1, len(self.library.movies))
+        now = time.monotonic()
+        if manual:
+            self.last_input_at = now
+            self._hold_page_until = now + 24
+        if manual or now >= self._hold_page_until:
+            self.slide_index = (self.slide_index + step) % self.catalog_page_count
         await self.show_idle_screen()
 
     async def _render_idle_screen(self) -> Path:

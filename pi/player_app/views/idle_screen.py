@@ -1,11 +1,7 @@
 """Builds the "home screen" image shown on the device's own HDMI output
 whenever nothing is playing: a grid of every movie's thumbnail (plus title)
-on an HD screen, or one full-screen slide per movie on the default 720x480
-TV output, which the controller steps through as a slideshow. While the
-device is downloading or transcoding, the TV output shows that instead of
-the slideshow (see IdleActivity). mpv can only display one image or video at a
-time, not a live interactive UI, so this is regenerated and loaded as an
-ordinary (very long-lived) "file" whenever the device needs to show it.
+on an HD screen, or a paginated catalog on a 480p TV. Background work
+appears below the posters. The update screen takes over during installation.
 """
 from __future__ import annotations
 
@@ -84,8 +80,7 @@ _HINT_FOUND_COLOR = (120, 200, 120)
 _HINT_MISSING_COLOR = (245, 197, 66)
 _MIN_CANVAS_WIDTH = _COLUMNS * _CELL_WIDTH
 
-# SD slideshow (see render_idle_screen): one movie per image, so nothing has
-# to shrink to fit a grid. 640x480 is 4:3 in square pixels, which mpv's
+# SD catalog. 640x480 is 4:3 in square pixels, which mpv's
 # --monitorpixelaspect (see main.py) stretches to exactly fill the 720x480
 # output of a 4:3 TV; a 720x480 image would be letterboxed instead.
 SLIDE_SIZE = (640, 480)
@@ -93,9 +88,8 @@ SLIDE_SIZE = (640, 480)
 # everything stays inside a safe margin from each edge.
 _SLIDE_SAFE_X = 36
 _SLIDE_SAFE_Y = 22
-_SLIDE_TEXT_HEIGHT = 112
-_SLIDE_TEXT_BACKGROUND = (12, 12, 12)
-_SLIDE_TITLE_FONT_SIZE = 32
+_CATALOG_COLUMNS = 5
+PAGE_SIZE = _CATALOG_COLUMNS * 2
 _SLIDE_INFO_FONT_SIZE = 20
 _SLIDE_INFO_COLOR = (170, 170, 170)
 _BOLD_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -116,9 +110,7 @@ _ACTIVITY_TRACK = (60, 60, 60)
 
 @dataclass(frozen=True)
 class IdleActivity:
-    """What the device is busy with while idle, drawn full-screen on the TV
-    output in place of the slideshow: updating, downloading, or waiting
-    for the media server to prepare a movie."""
+    """Background work in the catalog footer, or a full-screen update."""
     heading: str
     title: str
     percent: Optional[int] = None
@@ -126,6 +118,7 @@ class IdleActivity:
     # The movie whose poster goes behind it, once it's in the library.
     movie_id: Optional[int] = None
     color: tuple = _SYNC_DOT_COLOR
+    fullscreen: bool = False
 
 
 def _load_caption_font() -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -158,17 +151,15 @@ def render_idle_screen(
     regenerate on demand each time it's shown rather than caching and
     invalidating it as the library changes. keyboard_names (None = unknown,
     draws nothing) adds a footer saying whether a keyboard is detected.
-    In standard definition it instead draws the single slide for movie
-    slide_index (wrapping around), or the activity screen while there is
-    one. positions (movie id -> saved resume seconds) adds a progress
+    In standard definition slide_index selects a catalog page. positions (movie id -> saved resume seconds) adds a progress
     marker under every movie that was stopped partway."""
     positions = positions or {}
     if standard_definition:
-        if activity is not None:
+        if activity and (activity.fullscreen or not library.movies):
             canvas = _render_activity_slide(library, activity, status_message)
         else:
-            canvas = _render_slide(library, slide_index, syncing_title, keyboard_names,
-                                   status_message, positions)
+            canvas = _render_catalog(library, slide_index, syncing_title, keyboard_names,
+                                     status_message, positions, activity)
         image_bytes = BytesIO()
         canvas.save(image_bytes, format="PNG", compress_level=1)
         atomic_write(output_path, image_bytes.getvalue())
@@ -219,84 +210,117 @@ def render_idle_screen(
     return output_path
 
 
-def _render_slide(
-    library: MovieLibrary,
-    slide_index: int,
-    syncing_title: str | None,
-    keyboard_names: Sequence[str] | None,
-    status_message: str | None,
-    positions: Mapping[int, int],
-) -> Image.Image:
-    width, height = SLIDE_SIZE
-    poster_bottom = height - _SLIDE_TEXT_HEIGHT
-    canvas = Image.new("RGB", SLIDE_SIZE, _BACKGROUND)
-    draw = ImageDraw.Draw(canvas)
-    title_font = _load_font(_BOLD_FONT_PATH, _SLIDE_TITLE_FONT_SIZE)
-    info_font = _load_font(_CAPTION_FONT_PATH, _SLIDE_INFO_FONT_SIZE)
-    text_width = width - 2 * _SLIDE_SAFE_X
+def catalog_pages(count: int) -> int:
+    return max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
 
+
+def _poster(canvas, path, x, y, width, height):
+    """Keep portrait artwork intact, with a soft backdrop for wide stills."""
+    box = (width, height)
+    if path:
+        try:
+            with Image.open(path) as source:
+                source.draft("RGB", box)
+                source.thumbnail(box, Image.LANCZOS)
+                poster = source.convert("RGB")
+            background = ImageOps.fit(poster, (12, 18)).resize(box, Image.BILINEAR)
+            tile = ImageEnhance.Brightness(background).enhance(0.4)
+            tile.paste(poster, ((width - poster.width) // 2, (height - poster.height) // 2))
+        except OSError:
+            path = None
+    if not path:
+        tile = Image.new("RGB", box, (35, 40, 50))
+        ImageDraw.Draw(tile).polygon([(41, 46), (41, 76), (67, 61)], fill=(132, 144, 163))
+    mask = Image.new("L", box)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), 7, fill=255)
+    canvas.paste(tile, (x, y), mask)
+
+
+def _catalog_title(draw, title, x, y, width, font):
+    words = title.split()
+    for line_number in range(2):
+        if not words:
+            break
+        line = words.pop(0)
+        while words and draw.textlength(line + " " + words[0], font=font) <= width:
+            line += " " + words.pop(0)
+        if line_number and words:
+            line += "…"
+        line = _truncate_to_width(line, draw, font, width)
+        left = x + (width - draw.textlength(line, font=font)) / 2
+        draw.text((left, y + 17 * line_number), line, font=font, fill="white")
+
+
+def _render_catalog(library, slide_index, syncing_title, keyboard_names, status_message, positions, activity):
+    canvas = Image.new("RGB", SLIDE_SIZE, (12, 14, 19))
+    draw = ImageDraw.Draw(canvas)
     movies = library.movies
+    pages = catalog_pages(len(movies))
+    page = slide_index % pages
+    start = page * PAGE_SIZE
+    visible = movies[start:start + PAGE_SIZE]
+    margin = _SLIDE_SAFE_X
+    width = canvas.width - 2 * margin
+    muted = (185, 194, 207)
+    accent = (255, 200, 75)
+    title_font = _load_font(_BOLD_FONT_PATH, 19)
+    info_font = _load_font(_CAPTION_FONT_PATH, 19)
+    draw.text((margin, 22), "Movies", font=_load_font(_BOLD_FONT_PATH, 30), fill="white")
     if movies:
-        index = slide_index % len(movies)
-        movie = movies[index]
-        title = movie.title
-        info = (f"{index + 1} of {len(movies)}", _SLIDE_INFO_COLOR)
-        thumbnail_path = library.thumbnail_path_for(movie.id)
-        poster_box = None
-        if thumbnail_path is not None:
-            poster_box = _paste_slide_poster(canvas, thumbnail_path, poster_bottom)
+        label = f"Page {page + 1} of {pages}"
+        draw.text((canvas.width - margin - draw.textlength(label, font=title_font), 31),
+                  label, font=title_font, fill=accent)
+    else:
+        draw.text((margin, 210), "No movies yet", font=title_font, fill=muted)
+
+    gap = 12
+    tile_width = (width - gap * (_CATALOG_COLUMNS - 1)) // _CATALOG_COLUMNS
+    tile_height = 124
+    caption = _load_font(_BOLD_FONT_PATH, 15)
+    for index, movie in enumerate(visible):
+        row, col = divmod(index, _CATALOG_COLUMNS)
+        row_size = min(_CATALOG_COLUMNS, len(visible) - row * _CATALOG_COLUMNS)
+        inset = (_CATALOG_COLUMNS - row_size) * (tile_width + gap) // 2
+        x = margin + inset + col * (tile_width + gap)
+        y = 63 + row * 172
+        _poster(canvas, library.thumbnail_path_for(movie.id), x, y, tile_width, tile_height)
         fraction = _watched_fraction(movie, positions)
         if fraction is not None:
-            # Along the poster's bottom edge, or where it would be.
-            left, right, bottom = poster_box or (_SLIDE_SAFE_X, width - _SLIDE_SAFE_X, poster_bottom - 10)
-            _draw_progress(draw, left, bottom - _PROGRESS_HEIGHT, right - left, fraction)
-    else:
-        title = "No movies yet"
-        info = ("Movies you add will show up here", _SLIDE_INFO_COLOR)
+            _draw_progress(draw, x, y + tile_height - _PROGRESS_HEIGHT, tile_width, fraction)
+        _catalog_title(draw, movie.title, x, y + tile_height + 2, tile_width, caption)
 
-    # What the device is busy doing outranks the slide counter.
-    if status_message:
-        info = (status_message, _BANNER_COLOR)
+    draw.line((margin, 401, canvas.width - margin, 401), fill=(61, 66, 77), width=2)
+    if activity:
+        # The mpv loader occupies the left end of the footer.
+        left = margin + 56 if activity.percent is None else margin
+        heading = activity.heading
+        if activity.percent is not None:
+            heading += f"  {activity.percent}%"
+        draw.text((left, 407), heading, font=title_font, fill=activity.color)
+        draw.text((left, 431), _truncate_to_width(activity.title, draw, info_font, canvas.width - margin - left),
+                  font=info_font, fill="white")
+    elif status_message:
+        draw.rounded_rectangle((margin, 414, canvas.width - margin, 454), 6, fill=_BANNER_BACKGROUND)
+        draw.text((margin + 10, 422), _truncate_to_width(status_message, draw, info_font, width - 20),
+                  font=info_font, fill="white")
     elif syncing_title:
-        info = (f"Downloading {syncing_title}", _SYNC_DOT_COLOR)
-    elif keyboard_names:
-        info = ("Keyboard detected \u2014 press Esc to quit the player", _HINT_FOUND_COLOR)
-
-    draw.rectangle((0, poster_bottom, width, height), fill=_SLIDE_TEXT_BACKGROUND)
-    title = _truncate_to_width(title, draw, title_font, text_width)
-    title_y = poster_bottom + 12
-    draw.text(((width - draw.textlength(title, font=title_font)) / 2, title_y),
-              title, fill=_BANNER_COLOR, font=title_font)
-
-    info_text, info_color = info
-    info_text = _truncate_to_width(info_text, draw, info_font, text_width - 24)
-    info_width = draw.textlength(info_text, font=info_font)
-    info_x = (width - info_width) / 2
-    info_y = height - _SLIDE_SAFE_Y - _SLIDE_INFO_FONT_SIZE - 6
-    if status_message:
-        draw.rounded_rectangle(
-            (info_x - 12, info_y - 5, info_x + info_width + 12, info_y + _SLIDE_INFO_FONT_SIZE + 7),
-            radius=8, fill=_BANNER_BACKGROUND,
-        )
-    draw.text((info_x, info_y), info_text, fill=info_color, font=info_font)
+        draw.text((margin, 422), _truncate_to_width(f"Downloading {syncing_title}", draw, info_font, width),
+                  font=info_font, fill=_SYNC_DOT_COLOR)
+    elif movies:
+        last = start + len(visible)
+        label = f"{last} of {len(movies)}" if len(visible) == 1 else f"{start + 1}–{last} of {len(movies)}"
+        draw.text((margin, 422), label, font=info_font, fill=muted)
+        if keyboard_names:
+            draw.text((margin + 188, 422), "← →  Change page     Esc  Quit", font=info_font, fill=muted)
+        elif pages > 1:
+            # Limit the indicator width even for very large libraries.
+            track = 300
+            left = canvas.width - margin - track
+            draw.rounded_rectangle((left, 431, left + track, 438), 4, fill=(61, 66, 77))
+            marker = max(12, track // pages)
+            pos = left + round((track - marker) * page / (pages - 1))
+            draw.rounded_rectangle((pos, 431, pos + marker, 438), 4, fill=accent)
     return canvas
-
-
-def _paste_slide_poster(canvas: Image.Image, thumbnail_path: Path, poster_bottom: int):
-    """The poster as large as it fits above the text area, over a dark,
-    blurred copy of itself so its edges don't float on flat black. Returns
-    the poster's (left, right, bottom), or None if it couldn't be read."""
-    poster = _paste_backdrop(canvas, thumbnail_path, poster_bottom, 0.35)
-    if poster is None:
-        return None
-    width = canvas.width
-    box = (width - 2 * _SLIDE_SAFE_X, poster_bottom - _SLIDE_SAFE_Y - 10)
-    scale = min(box[0] / poster.width, box[1] / poster.height)
-    size = (max(1, round(poster.width * scale)), max(1, round(poster.height * scale)))
-    poster = poster.resize(size, Image.BILINEAR)
-    left, top = (width - size[0]) // 2, _SLIDE_SAFE_Y + (box[1] - size[1]) // 2
-    canvas.paste(poster, (left, top))
-    return left, left + size[0], top + size[1]
 
 
 def _paste_backdrop(canvas: Image.Image, thumbnail_path: Path, height: int, brightness: float):
@@ -335,7 +359,12 @@ def _render_activity_slide(
         text = _truncate_to_width(text, draw, font, text_width)
         draw.text(((width - draw.textlength(text, font=font)) / 2, y), text, fill=color, font=font)
 
-    centered(activity.heading, _load_font(_BOLD_FONT_PATH, _ACTIVITY_HEADING_FONT_SIZE), 96, activity.color)
+    heading_font = _load_font(_BOLD_FONT_PATH, _ACTIVITY_HEADING_FONT_SIZE)
+    heading_width = draw.textlength(activity.heading, font=heading_font)
+    if heading_width > text_width:
+        size = int(_ACTIVITY_HEADING_FONT_SIZE * (text_width - 4) / heading_width)
+        heading_font = _load_font(_BOLD_FONT_PATH, max(20, size))
+    centered(activity.heading, heading_font, 96, activity.color)
     centered(activity.title, _load_font(_BOLD_FONT_PATH, _ACTIVITY_TITLE_FONT_SIZE), 170, _BANNER_COLOR)
 
     if activity.percent is not None:

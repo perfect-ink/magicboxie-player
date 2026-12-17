@@ -101,3 +101,6 @@ body.welcome main{max-width:480px;text-align:center;padding-top:48px}
 #sheet.movie .row .btn{font-size:17px;padding:14px 20px}
 .movie-close{top:calc(12px + env(safe-area-inset-top))}
 }
+
+#catalog{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 14px;font-weight:600;font-variant-numeric:tabular-nums}
+#catalog .btn{min-height:44px;min-width:56px;font-size:22px}

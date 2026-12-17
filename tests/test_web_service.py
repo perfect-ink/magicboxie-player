@@ -997,3 +997,26 @@ def test_status_shows_server_loader_only_while_reachable_and_preparing():
             await client.close()
 
     asyncio.run(scenario())
+
+
+def test_tv_paging_wraps_and_holds_manual_selection():
+    from fakes import CatalogLibrary
+
+    async def scenario():
+        client, controller = await _make_client(CatalogLibrary())
+        try:
+            with patch("web.web_service.is_standard_definition", return_value=True), \
+                    patch.object(controller, "show_idle_screen", AsyncMock()):
+                resp = await client.post("/api/catalog/previous")
+                assert await resp.json() == {"page": 2, "pages": 2}
+                await controller.advance_slideshow()
+                assert controller.slide_index == 1
+                resp = await client.post("/api/catalog/next")
+                assert await resp.json() == {"page": 1, "pages": 2}
+                assert (await client.post("/api/catalog/invalid")).status == 400
+            with patch("web.web_service.is_standard_definition", return_value=False):
+                assert (await client.post("/api/catalog/next")).status == 409
+        finally:
+            await client.close()
+
+    asyncio.run(scenario())

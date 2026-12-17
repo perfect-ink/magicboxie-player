@@ -2,7 +2,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
-from fakes import FakeLibrary, FakeMpv
+from fakes import CatalogLibrary, FakeLibrary, FakeMpv
 
 from player_app.controllers.playback_controller import PAUSE_DIM_PERCENT, PlaybackController
 from player_app.models.protocol import Command, Opcode, PlaybackStatus
@@ -69,10 +69,10 @@ def test_status_stays_idle_while_idle_screen_is_shown():
     assert state.movie_id is None
 
 
-def test_slideshow_steps_through_movies_only_while_idle(tmp_path):
+def test_catalog_rotates_pages_only_while_idle(tmp_path):
     async def scenario():
         mpv = FakeMpv()
-        controller = PlaybackController(_transcoded_library(tmp_path), mpv)
+        controller = PlaybackController(CatalogLibrary(transcode_dir=tmp_path), mpv)
         seen = []
         await controller.advance_slideshow()
         seen.append(controller.slide_index)
@@ -84,7 +84,7 @@ def test_slideshow_steps_through_movies_only_while_idle(tmp_path):
         return seen, mpv
 
     seen, mpv = asyncio.run(scenario())
-    # Two movies: wraps back to the first, then holds while one plays.
+    # Two pages: wraps back to the first, then holds while one plays.
     assert seen == [1, 0, 0]
     assert mpv.shown_image_path is not None
 
@@ -314,21 +314,21 @@ def test_originals_stay_idle_when_the_server_is_offline(tmp_path):
     controller.sync_activity = _activity(reachable=True, preparing=[
         {"title": "Zeta", "status": "needs_transcode", "progress_percent": None},
     ])
-    assert controller.activity_message == "Waiting for Zeta"
+    assert controller.activity_message == "Waiting for Media Server to convert Zeta"
 
 
-def test_slideshow_holds_still_while_downloading(tmp_path):
+def test_catalog_keeps_paging_while_downloading(tmp_path):
     async def scenario():
-        controller = PlaybackController(_transcoded_library(tmp_path), FakeMpv())
+        controller = PlaybackController(CatalogLibrary(transcode_dir=tmp_path), FakeMpv())
         with patch("player_app.controllers.playback_controller.render_idle_screen") as render:
             await controller.advance_slideshow()
             assert controller.slide_index == 1
             controller.currently_syncing_movie_title = "Alpha"
             await controller.advance_slideshow()
-            assert controller.slide_index == 1
+            assert controller.slide_index == 0
             kwargs = render.call_args.kwargs
             assert kwargs["activity"].title == "Alpha"
-            assert kwargs["positions"] == {0: 0, 1: 0}
+            assert kwargs["positions"] == {i: 0 for i in range(11)}
 
     asyncio.run(scenario())
 

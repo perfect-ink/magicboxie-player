@@ -128,3 +128,9 @@ class FakeLibrary:
         updated = {**self._metadata.get(movie_id, {}), **fields}
         self._metadata[movie_id] = updated
         return updated
+
+
+class CatalogLibrary(FakeLibrary):
+    @property
+    def movies(self):
+        return [Movie(id=i, title=f"Movie {i}", duration_seconds=100) for i in range(11)]

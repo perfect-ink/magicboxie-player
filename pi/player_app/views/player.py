@@ -252,14 +252,15 @@ class MpvController:
             self.failed = True
             self._loading = False
 
-    async def show_loader(self, frame: Optional[int]) -> None:
+    async def show_loader(self, frame: Optional[int], *, footer: bool = False) -> None:
         """Cycle three dots in the empty progress area without reloading the slide."""
+        x, y = (90, 645) if footer else (610, 410)
         dots = []
         if frame is not None:
             for i in range(3):
                 alpha = "00" if i == frame % 3 else "A0"
                 dots.append(
-                    rf"{{\an5\pos({610 + i * 30},410)\bord0\shad0\1c&HFFFFFF&\1a&H{alpha}&\p1}}"
+                    rf"{{\an5\pos({x + i * 30},{y})\bord0\shad0\1c&HFFFFFF&\1a&H{alpha}&\p1}}"
                     r"m 8 0 b 12 0 16 4 16 8 b 16 12 12 16 8 16 b 4 16 0 12 0 8 b 0 4 4 0 8 0"
                 )
         await self._command("osd-overlay", _LOADER_OVERLAY_ID, "ass-events" if dots else "none",

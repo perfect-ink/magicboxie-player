@@ -2,7 +2,7 @@ from PIL import Image
 
 from player_app.views.idle_screen import render_idle_screen
 
-from fakes import FakeLibrary
+from fakes import CatalogLibrary, FakeLibrary
 
 
 class _EmptyLibrary:
@@ -124,35 +124,25 @@ def test_sd_slide_is_one_full_screen_image(tmp_path):
             assert _slide(tmp_path, library, **kwargs).size == SLIDE_SIZE == (640, 480)
 
 
-def test_sd_slide_fills_the_poster_area_with_one_movie(tmp_path):
-    red, blue = tmp_path / "0.jpg", tmp_path / "1.jpg"
-    Image.new("RGB", (200, 300), (255, 0, 0)).save(red)
-    Image.new("RGB", (200, 300), (0, 0, 255)).save(blue)
-    library = FakeLibrary(thumbnail_paths={0: red, 1: blue})
-
-    first = _slide(tmp_path, library, slide_index=0)
-    second = _slide(tmp_path, library, slide_index=1)
-    wrapped = _slide(tmp_path, library, slide_index=2)
-
-    r, g, b = first.getpixel((320, 180))
-    assert r > 200 and g < 60 and b < 60
-    r, g, b = second.getpixel((320, 180))
-    assert b > 200 and r < 60 and g < 60
-    assert list(wrapped.getdata()) == list(first.getdata())
-    # The poster is big: at least two thirds of the screen's height.
-    column = [first.getpixel((320, y)) for y in range(480)]
-    assert sum(1 for r, g, b in column if r > 200 and g < 60) >= 320
+def test_catalog_wraps_and_centers_the_last_page(tmp_path):
+    paths = {}
+    for i, color in zip((0, 4, 5, 9, 10), ("red", "green", "blue", "yellow", "white")):
+        paths[i] = tmp_path / f"{i}.png"
+        Image.new("RGB", (200, 300), color).save(paths[i])
+    library = CatalogLibrary(thumbnail_paths=paths)
+    first = _slide(tmp_path, library)
+    last = _slide(tmp_path, library, slide_index=1)
+    assert [first.getpixel((x, y)) for y in (125, 295) for x in (88, 552)] == [
+        (255, 0, 0), (0, 128, 0), (0, 0, 255), (255, 255, 0)]
+    assert last.getpixel((320, 180)) == (255, 255, 255)
+    assert last.getpixel((125, 180)) == last.getpixel((0, 0))
+    assert _slide(tmp_path, library, slide_index=2).tobytes() == first.tobytes()
 
 
-def test_sd_slide_keeps_the_bottom_for_text(tmp_path):
-    poster = tmp_path / "0.jpg"
-    Image.new("RGB", (400, 300), (255, 255, 255)).save(poster)
-    image = _slide(tmp_path, FakeLibrary(thumbnail_paths={0: poster}))
-    # The poster never reaches into the text area...
-    assert image.getpixel((5, 470)) == (12, 12, 12)
-    # ...which carries the title in white.
-    text_area = image.crop((0, 368, 640, 480)).getcolors(maxcolors=1_000_000)
-    assert any(min(color) > 230 for _count, color in text_area)
+def test_catalog_titles_stay_below_the_artwork(tmp_path):
+    image = _slide(tmp_path, FakeLibrary())
+    assert image.getpixel((5, 470)) == image.getpixel((0, 0))
+    assert any(min(c) > 230 for _, c in image.crop((36, 189, 604, 226)).getcolors(100000))
 
 
 def test_sd_slide_shows_activity_in_red(tmp_path):
@@ -192,7 +182,7 @@ def test_hd_grid_marks_a_movie_stopped_partway(tmp_path):
     assert red_pixels(positions={1: 100}) > 0
 
 
-def test_sd_activity_screen_replaces_the_slide(tmp_path):
+def test_catalog_keeps_movies_visible_during_downloads(tmp_path):
     from player_app.views.idle_screen import IdleActivity
 
     poster = tmp_path / "0.jpg"
@@ -202,33 +192,15 @@ def test_sd_activity_screen_replaces_the_slide(tmp_path):
 
     image = _slide(tmp_path, library, activity=activity)
     assert image.size == (640, 480)
-    # No bright poster: just its dark backdrop behind the card.
-    assert image.getpixel((320, 30))[0] < 100
-    # The progress bar is half filled with the accent color.
-    bar_row = [image.getpixel((x, 249)) for x in range(640)]
-    accent = [x for x, (r, g, b) in enumerate(bar_row) if r > 200 and 150 < g < 230 and b < 110]
-    assert accent and 300 < max(accent) < 340
-
-    no_percent = _slide(tmp_path, library, activity=IdleActivity("Preparing", "Zeta"))
-    assert no_percent.size == (640, 480)
+    assert image.crop((0, 0, 640, 400)).tobytes() == _slide(tmp_path, library).crop((0, 0, 640, 400)).tobytes()
+    assert image.tobytes() != _slide(tmp_path, library).tobytes()
+    update = IdleActivity("Updating", "Device software", fullscreen=True)
+    assert _slide(tmp_path, library, activity=update).getpixel((262, 125)) != image.getpixel((262, 125))
 
 
-def test_sd_slide_backdrop_keeps_the_poster_aspect_ratio(tmp_path):
-    from unittest.mock import patch
-    from PIL import ImageOps
-    from player_app.views import idle_screen
-
-    poster = tmp_path / "0.jpg"
-    Image.new("RGB", (200, 300), (255, 255, 255)).save(poster)
-    sizes = []
-    real_fit = ImageOps.fit
-
-    def fit(image, size, *args, **kwargs):
-        sizes.append(size)
-        return real_fit(image, size, *args, **kwargs)
-
-    with patch.object(idle_screen.ImageOps, "fit", side_effect=fit):
-        _slide(tmp_path, FakeLibrary(thumbnail_paths={0: poster}))
-    (width, height), = sizes
-    # Same shape as the 640x368 poster area it is scaled up to.
-    assert abs(width / height - 640 / 368) < 0.1
+def test_catalog_wide_still_retains_its_aspect_ratio(tmp_path):
+    poster = tmp_path / "wide.png"
+    Image.new("RGB", (400, 200), "white").save(poster)
+    image = _slide(tmp_path, FakeLibrary(thumbnail_paths={0: poster}))
+    bright = sum(min(image.getpixel((220, y))) > 220 for y in range(63, 187))
+    assert 51 <= bright <= 53

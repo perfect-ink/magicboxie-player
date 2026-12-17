@@ -118,10 +118,22 @@ function startTicker(m) {
     showTime(m);
   }, 1000);
 }
+function showCatalog(catalog) {
+  $('catalog').classList.toggle('hidden', !catalog || catalog.pages < 2);
+  if (catalog) $('tvPage').textContent = 'TV page ' + catalog.page + ' of ' + catalog.pages;
+}
+$('catalog').addEventListener('click', async event => {
+  const direction = event.target.dataset.page;
+  if (!direction) return;
+  try {
+    showCatalog(await api('/api/catalog/' + direction, {method:'POST'}));
+    $('toast').textContent = '';
+  } catch (error) { $('toast').textContent = error.message; }
+});
 async function status() {
   try {
     const previous = state.syncing_movie_title, previousMovie = state.status === 'stopped' ? null : state.movie_id;
-    state = await api('/api/status'); $('conn').textContent = state.thermal_note || 'Connected';
+    state = await api('/api/status'); showCatalog(state.catalog); $('conn').textContent = state.thermal_note || 'Connected';
     stopTicker();
     // Refresh the library after downloads and playback changes.
     const playingMovie = state.status === 'stopped' ? null : state.movie_id;

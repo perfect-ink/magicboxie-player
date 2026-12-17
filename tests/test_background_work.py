@@ -201,8 +201,8 @@ def test_loader_cycles_then_clears_for_progress_and_playback():
         started.set()
         player = MpvController()
         player._command = AsyncMock()
-        activity = SimpleNamespace(percent=None)
-        controller = SimpleNamespace(player=player, idle_activity=activity, is_idle=True)
+        activity = SimpleNamespace(percent=None, fullscreen=False)
+        controller = SimpleNamespace(player=player, idle_activity=activity, is_idle=True, movies=[1])
         steps = iter([(True, None), (True, 5), (True, None), (False, None)])
 
         async def tick(event, delay):
