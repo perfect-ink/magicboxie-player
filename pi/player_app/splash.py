@@ -358,12 +358,23 @@ def main() -> int:
     screen.draw_logo()
     keyboards = open_keyboards()
     started = time.monotonic()
+    # The player atomically publishes the idle PNG before painting the
+    # framebuffer. Stop animating over it, but still watch for Escape.
+    idle_path = "/tmp/magicboxie-idle-screen.png"
+    def idle_version():
+        try:
+            return os.stat(idle_path, follow_symlinks=False).st_mtime_ns
+        except OSError:
+            return None
+
+    original = idle_version()
     handover_at = None
     tick = 0
     interrupted = False
     try:
         while time.monotonic() - started < GIVE_UP_SECONDS:
-            screen.draw_dots(tick)
+            if idle_version() == original:
+                screen.draw_dots(tick)
             tick += 1
             if escape_pressed(keyboards, FRAME_SECONDS):
                 interrupted = True

@@ -46,7 +46,7 @@ class PlaybackController:
         self._last_checkpoint_at = None
         self._last_checkpoint_movie_id = None
         self._state_path = state_path
-        self._startup_image: Optional[Path] = None
+        self.startup_image: Optional[Path] = None
         self._positions_path = state_path.with_name("movie_positions.json") if state_path else None
         raw_positions = read_dict(self._positions_path) if self._positions_path else {}
         self._positions = {key: value for key, value in raw_positions.items()
@@ -264,11 +264,11 @@ class PlaybackController:
             if saved and not saved.get("stopped"):
                 return
         if await run_io(read_status) is None:
-            self._startup_image = await self._render_idle_screen()
+            self.startup_image = await self._render_idle_screen()
 
     async def _render_idle_screen(self) -> Path:
         # Every render replaces the same file, including update notices.
-        self._startup_image = None
+        self.startup_image = None
         if self._render_lock is None:
             self._render_lock = asyncio.Lock()
         async with self._render_lock:
@@ -328,8 +328,8 @@ class PlaybackController:
             if await self.restore_last_playback():
                 return
             await run_io(self._clear_playback_state)
-            if self._startup_image is not None and not self.status_message:
-                image, self._startup_image = self._startup_image, None
+            if self.startup_image is not None and not self.status_message:
+                image, self.startup_image = self.startup_image, None
                 await self.player.show_image(image)
             else:
                 await self._show_idle_screen_locked()

@@ -233,3 +233,26 @@ def test_catalog_bundles_liberation_sans_bold():
     from player_app.views.idle_screen import _CATALOG_FONT_PATH
 
     assert ImageFont.truetype(_CATALOG_FONT_PATH, 15).getname() == ("Liberation Sans", "Bold")
+
+
+def test_boot_preview_handles_both_pixel_formats_and_row_padding(tmp_path):
+    from unittest.mock import Mock, patch
+    from player_app.splash import color_pixel
+    from player_app.views.idle_screen import preview_on_framebuffer
+
+    path = tmp_path / "preview.png"
+    color = (200, 120, 60)
+    Image.new("RGB", (640, 480), color).save(path)
+    for bits in (16, 32):
+        size = bits // 8
+        stride = 720 * size + 8
+        screen = Mock(width=720, height=480, bpp=bits, bytes_per_pixel=size,
+                      stride=stride, buffer=bytearray(stride * 480))
+        with patch("player_app.splash.Screen", return_value=screen):
+            assert preview_on_framebuffer(path)
+        screen.close.assert_called_once()
+        assert screen.buffer[stride - 8:stride] == bytes(8)
+        expected = color_pixel(bits, *color)
+        assert screen.buffer[stride:stride + min(size, 3)] == expected[:3]
+    with patch("player_app.splash.Screen", side_effect=PermissionError):
+        assert not preview_on_framebuffer(path)

@@ -5,6 +5,8 @@ appears below the posters. The update screen takes over during installation.
 """
 from __future__ import annotations
 
+import logging
+import struct
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -210,6 +212,37 @@ def render_idle_screen(
     canvas.save(image_bytes, format="PNG")
     atomic_write(output_path, image_bytes.getvalue())
     return output_path
+
+
+def preview_on_framebuffer(path: Path) -> bool:
+    """Show the initial SD page while mpv is still opening the DRM output."""
+    from ..splash import Screen
+
+    try:
+        screen = Screen()
+        try:
+            if (screen.width, screen.height) not in (SLIDE_SIZE, (720, 480)) or screen.bpp not in (16, 32):
+                return False
+            with Image.open(path) as image:
+                page = image.resize((screen.width, screen.height), Image.BILINEAR)
+            if screen.bpp == 32:
+                pixels = page.tobytes("raw", "BGRX")
+            else:
+                # RGB565, little endian as in splash.color_pixel.
+                pixels = bytearray(screen.width * screen.height * 2)
+                for i, (r, g, b) in enumerate(struct.iter_unpack("BBB", page.tobytes())):
+                    pixels[2 * i] = ((g & 28) << 3) | (b >> 3)
+                    pixels[2 * i + 1] = (r & 248) | (g >> 5)
+            row = screen.width * screen.bytes_per_pixel
+            for y in range(screen.height):
+                offset = y * screen.stride
+                screen.buffer[offset:offset + row] = pixels[y * row:(y + 1) * row]
+            return True
+        finally:
+            screen.close()
+    except (OSError, ValueError, struct.error) as exc:
+        logging.getLogger(__name__).info("Boot display unavailable (%s), using mpv", exc)
+        return False
 
 
 def catalog_pages(count: int) -> int:

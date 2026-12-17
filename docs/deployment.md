@@ -299,7 +299,8 @@ installation uses the full screen, followed by the logo during restart.
 
 During boot the player scans the library while mpv starts. If a movie
 can resume, the player skips rendering the catalog. Otherwise it prepares
-the first page during mpv startup and displays it once mpv is ready.
+the first page during mpv startup and writes it to the 480p boot framebuffer
+when available. mpv takes over with the same page.
 The full scan refreshes the page only when movies or thumbnails change.
 Internet and
 update checks run in parallel in the background: `magicboxie-boot-update`

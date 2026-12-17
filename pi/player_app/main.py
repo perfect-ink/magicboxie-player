@@ -93,7 +93,7 @@ SLIDESHOW_SECONDS = 8
 _CONTROLLER_MODULE = f"{__package__}.controllers.playback_controller"
 # What the network and background workers import. On the Pi Zero these take
 # seconds, and importing them on the event loop held up resuming the movie,
-# so they are imported in a thread while mpv is still starting.
+# so they are imported in a thread while mpv opens the first file.
 _WORKER_MODULES = (
     "aiohttp.web",
     "web.web_service",
@@ -170,7 +170,8 @@ async def _run() -> None:
     preload = None
     try:
         controller, preload = await _prepare_startup(
-            library, player, preload_modules=_WORKER_MODULES, state_path=PLAYBACK_STATE_PATH)
+            library, player, preload_modules=_WORKER_MODULES, state_path=PLAYBACK_STATE_PATH,
+            boot_display=TRANSPORT == "ble" and is_standard_definition())
         _log_startup("mpv and library ready")
         if stop_event.is_set():
             return
@@ -224,20 +225,22 @@ async def _run() -> None:
 
 async def _prepare_startup(library: MovieLibrary, player: MpvController,
                            preload_modules: Sequence[str] = (), *,
-                           state_path: Optional[Path] = None) -> tuple[PlaybackController, Optional[asyncio.Task]]:
+                           state_path: Optional[Path] = None, boot_display: bool = False,
+                           ) -> tuple[PlaybackController, Optional[asyncio.Task]]:
     """Use mpv startup time for the fast scan, state and first idle page."""
     preload: Optional[asyncio.Task] = None
 
     async def prepare_library():
-        nonlocal preload
         await asyncio.to_thread(_import_quietly, (_CONTROLLER_MODULE,))
         from .controllers.playback_controller import PlaybackController
         await run_io(library.cleanup_partial_files)
         await run_io(library.scan, fast=True)
         controller = await run_io(PlaybackController, library, player, state_path=state_path)
-        if preload_modules:
-            preload = asyncio.create_task(asyncio.to_thread(_import_quietly, preload_modules))
         await controller.prepare_startup_screen()
+        if boot_display and controller.startup_image:
+            from .views.idle_screen import preview_on_framebuffer
+            if await run_io(preview_on_framebuffer, controller.startup_image):
+                _log_startup("catalog written to boot display")
         return controller
 
     player_task = asyncio.create_task(player.start())
@@ -245,14 +248,14 @@ async def _prepare_startup(library: MovieLibrary, player: MpvController,
     tasks = [player_task, library_task]
     try:
         await asyncio.gather(*tasks)
-    except BaseException:
-        if preload is not None:
-            await asyncio.gather(preload, return_exceptions=True)
-        raise
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    # Avoid competing with mpv for cold SD-card reads. Import the web
+    # and BLE stacks while mpv opens the first file.
+    if preload_modules:
+        preload = asyncio.create_task(asyncio.to_thread(_import_quietly, preload_modules))
     return library_task.result(), preload
 
 
