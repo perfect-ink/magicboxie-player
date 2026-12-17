@@ -200,7 +200,7 @@ cp "My Movie.mp4" /content/
 curl -X POST http://localhost:8000/api/rescan
 ```
 
-The service generates thumbnails in the background while playback is idle.
+While idle, the player downloads available posters from the media server. It uses a video frame as a fallback and replaces it when a poster becomes available.
 The media server makes the 480p copy the player downloads into `/content`.
 The player plays manually added files as supplied and never re-encodes
 movies, even offline. Existing local copies remain playable.

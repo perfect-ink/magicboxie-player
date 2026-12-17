@@ -11,8 +11,8 @@ internal/controllers/items_controller.go) plus a handful of additive
 progress, and original filename -- which this sync relies on to decide
 what's actually downloadable and how to name the local file.
 
-Thumbnails aren't fetched here - once a movie's file lands locally, the next
-MovieLibrary.scan() grabs a frame from it with ffmpeg like any other movie.
+Use the server's primary poster when available. A local still remains the
+fallback when the server has no artwork or the request fails.
 """
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ import logging
 import os
 import time
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
+from urllib.parse import quote
 from typing import Callable, List, Optional
 
 import aiohttp
@@ -217,6 +219,12 @@ class HomeServerSync:
                         self._on_progress(None)
                 self.activity.queued = failed
 
+            if self._is_idle() and any(self._has_poster(m) for m in remote_movies):
+                if self._pending_metadata:
+                    # Assign IDs before the full scan tries to extract frames.
+                    await run_io(self._library.scan, fast=True)
+                await self._sync_posters(session, remote_movies)
+
             if not self._pending_metadata:
                 if not to_download:
                     logger.info("Home server check-in: nothing new")
@@ -230,6 +238,48 @@ class HomeServerSync:
             for remote_movie in self._pending_metadata:
                 await run_io(self._save_metadata, remote_movie)
             self._pending_metadata = []
+
+    @staticmethod
+    def _has_poster(movie: dict) -> bool:
+        tags = movie.get("ImageTags")
+        return bool(movie.get("Id") and isinstance(tags, dict) and tags.get("Primary")
+                    and not movie.get("MagicBoxiePosterIsGenerated"))
+
+    async def _sync_posters(self, session: aiohttp.ClientSession, movies: List[dict]) -> None:
+        from PIL import Image
+
+        local = {m.title: m.id for m in self._library.movies}
+        for movie in movies:
+            if not self._is_idle():
+                break
+            movie_id = local.get(Path(self._local_filename(movie)).stem)
+            if movie_id is None or not self._has_poster(movie) or not self._library.needs_poster(movie_id):
+                continue
+            item = quote(str(movie["Id"]), safe="")
+            try:
+                async with session.get(
+                    f"{self._base_url}/Items/{item}/Images/Primary",
+                    timeout=aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_SECONDS),
+                ) as response:
+                    response.raise_for_status()
+                    data = bytearray()
+                    async for chunk in response.content.iter_chunked(65536):
+                        data.extend(chunk)
+                        if len(data) > 5 * 1024 * 1024:
+                            raise ValueError("oversized poster")
+                await run_io(self._save_poster, movie_id, data)
+            except (aiohttp.ClientError, OSError, ValueError, TimeoutError, SyntaxError, Image.DecompressionBombError) as exc:
+                logger.info("Poster unavailable for %r (%s)", movie["Name"], exc)
+
+    def _save_poster(self, movie_id: int, data: bytearray) -> None:
+        from PIL import Image
+
+        with Image.open(BytesIO(data), formats=["JPEG", "PNG"]) as image:
+            if image.height <= image.width or image.width * image.height > 8000000:
+                return
+            image.load()
+        if self._library.needs_poster(movie_id):
+            self._library.save_uploaded_thumbnail(movie_id, bytes(data))
 
     async def _register_and_list_movies(self, session: aiohttp.ClientSession) -> List[dict]:
         try:
@@ -421,6 +471,8 @@ class HomeServerSync:
             "ProductionYear": movie.get("ProductionYear") or movie.get("year") or 0,
             "RunTimeTicks": movie.get("RunTimeTicks") or movie.get("duration_seconds", 0) * _TICKS_PER_SECOND,
             "MagicBoxieOriginalFilename": movie.get("MagicBoxieOriginalFilename") or movie.get("filename") or "",
+            "ImageTags": movie.get("ImageTags"),
+            "MagicBoxiePosterIsGenerated": movie.get("MagicBoxiePosterIsGenerated"),
             "MagicBoxieStatus": movie.get("MagicBoxieStatus") or movie.get("status") or _READY_STATUS,
             "MagicBoxiePlayerStatus": movie.get("MagicBoxiePlayerStatus"),
             "MagicBoxiePlayerVersion": movie.get("MagicBoxiePlayerVersion") or 0,

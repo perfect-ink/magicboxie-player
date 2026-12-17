@@ -1,6 +1,7 @@
 """Scans a directory of video files and exposes them via protocol.Movie."""
 from __future__ import annotations
 
+from io import BytesIO
 import logging
 import os
 import subprocess
@@ -52,6 +53,7 @@ class MovieLibrary:
         self._movies: List[Movie] = []
         self._paths: Dict[int, Path] = {}
         self._thumbnail_paths: Dict[int, Path] = {}
+        self._fallbacks: set[int] = set()
         self._metadata: Dict[int, dict] = {}
         self._thumbnail_dir = thumbnail_dir
         self._transcode_dir = transcode_dir
@@ -103,6 +105,7 @@ class MovieLibrary:
         movies = []
         paths = {}
         thumbnail_paths = {}
+        fallbacks = set()
         metadata = {}
         taken_ids = set(self._id_by_filename.values())
         for path in files:
@@ -132,8 +135,13 @@ class MovieLibrary:
             paths[movie_id] = path
 
             thumbnail = self._thumbnail_dir / f"{movie_id}.jpg"
-            if not self._valid_thumbnail(thumbnail):
+            size = self._thumbnail_size(thumbnail)
+            if size is None:
                 thumbnail = None if fast else self._ensure_thumbnail(movie_id, path)
+                if thumbnail:
+                    fallbacks.add(movie_id)
+            elif size[1] <= size[0]:
+                fallbacks.add(movie_id)
             if thumbnail is not None:
                 thumbnail_paths[movie_id] = thumbnail
 
@@ -142,6 +150,7 @@ class MovieLibrary:
         self._movies = movies
         self._paths = paths
         self._thumbnail_paths = thumbnail_paths
+        self._fallbacks = fallbacks
         self._metadata = metadata
         # A scan only adds IDs. Avoid two file and directory fsync pairs
         # on every warm boot when the SD card already holds these values.
@@ -233,14 +242,24 @@ class MovieLibrary:
     def thumbnail_path_for(self, movie_id: int) -> Optional[Path]:
         return self._thumbnail_paths.get(movie_id)
 
+    def needs_poster(self, movie_id: int) -> bool:
+        return movie_id in self._paths and (movie_id in self._fallbacks or movie_id not in self._thumbnail_paths)
+
     def save_uploaded_thumbnail(self, movie_id: int, data: bytes) -> None:
-        """Overwrites the cached thumbnail with a phone-supplied "official" one
-        (e.g. fetched from TMDB), so future requests - from any device - get
-        it instead of the local ffmpeg frame grab."""
-        self._thumbnail_dir.mkdir(parents=True, exist_ok=True)
-        thumbnail_path = self._thumbnail_dir / f"{movie_id}.jpg"
-        atomic_write(thumbnail_path, data)
-        self._thumbnail_paths[movie_id] = thumbnail_path
+        """Keep a portrait cover in preference to a still from any source."""
+        size = self._thumbnail_size(BytesIO(data))
+        is_cover = size is not None and size[1] > size[0]
+        with self._scan_lock:
+            if not is_cover and movie_id in self._thumbnail_paths and movie_id not in self._fallbacks:
+                return
+            self._thumbnail_dir.mkdir(parents=True, exist_ok=True)
+            thumbnail_path = self._thumbnail_dir / f"{movie_id}.jpg"
+            atomic_write(thumbnail_path, data)
+            self._thumbnail_paths[movie_id] = thumbnail_path
+            if is_cover:
+                self._fallbacks.discard(movie_id)
+            else:
+                self._fallbacks.add(movie_id)
 
     def metadata_for(self, movie_id: int) -> dict:
         return self._metadata.get(movie_id, {})
@@ -309,14 +328,15 @@ class MovieLibrary:
         return read_dict(metadata_path)
 
     @staticmethod
-    def _valid_thumbnail(path: Path) -> bool:
+    def _thumbnail_size(path: Path | BytesIO) -> Optional[tuple[int, int]]:
         from PIL import Image
         try:
             with Image.open(path) as image:
+                size = image.size
                 image.verify()
-            return True
-        except (OSError, ValueError):
-            return False
+            return size
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            return None
 
     @staticmethod
     def _probe_duration(path: Path) -> int:
@@ -340,7 +360,7 @@ class MovieLibrary:
 
     def _ensure_thumbnail(self, movie_id: int, path: Path) -> Optional[Path]:
         thumbnail_path = self._thumbnail_dir / f"{movie_id}.jpg"
-        if self._valid_thumbnail(thumbnail_path):
+        if self._thumbnail_size(thumbnail_path):
             return thumbnail_path
         temporary = thumbnail_path.with_suffix(".partial.jpg")
         try:
@@ -357,7 +377,7 @@ class MovieLibrary:
                 timeout=30,
                 check=True,
             )
-            if not self._valid_thumbnail(temporary):
+            if not self._thumbnail_size(temporary):
                 return None
             publish_file(temporary, thumbnail_path)
             return thumbnail_path

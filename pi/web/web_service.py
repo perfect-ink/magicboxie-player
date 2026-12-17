@@ -276,7 +276,7 @@ async def _get_thumbnail(request: web.Request) -> web.StreamResponse:
     thumbnail_path = controller.library.thumbnail_path_for(movie_id)
     if thumbnail_path is None:
         return web.json_response({"error": "no thumbnail for this movie"}, status=404)
-    return web.FileResponse(thumbnail_path)
+    return web.FileResponse(thumbnail_path, headers={"Cache-Control": "private, max-age=30"})
 
 
 async def _post_thumbnail(request: web.Request) -> web.Response:

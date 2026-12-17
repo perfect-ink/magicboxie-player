@@ -131,3 +131,28 @@ def test_unchanged_boot_scan_does_not_rewrite_sd_card_caches(tmp_path):
         (tmp_path / "New.mp4").write_bytes(b"movie")
         library.scan(fast=True)
         write.assert_called_once()
+
+
+def test_cover_preferred_across_uploads_and_scans(tmp_path):
+    from io import BytesIO
+    from PIL import Image
+
+    def jpeg(size):
+        stream = BytesIO()
+        Image.new("RGB", size).save(stream, "JPEG")
+        return stream.getvalue()
+
+    (tmp_path / "Movie.mp4").write_bytes(b"movie")
+    library = MovieLibrary(tmp_path, thumbnail_dir=tmp_path / "thumbnails")
+    movie_id = library.scan(fast=True)[0].id
+    still = jpeg((640, 360))
+    cover = jpeg((300, 450))
+    library.save_uploaded_thumbnail(movie_id, still)
+    assert library.needs_poster(movie_id)
+    library.scan(fast=True)
+    assert library.needs_poster(movie_id)
+    library.save_uploaded_thumbnail(movie_id, cover)
+    library.scan(fast=True)
+    library.save_uploaded_thumbnail(movie_id, still)
+    assert not library.needs_poster(movie_id)
+    assert library.thumbnail_path_for(movie_id).read_bytes() == cover

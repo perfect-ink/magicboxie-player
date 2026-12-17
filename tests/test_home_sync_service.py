@@ -651,3 +651,52 @@ def test_legacy_service_uses_current_names(tmp_path, monkeypatch):
         assert resolve.await_args_list == [call("http://magicboxie.lan"),
                                            call("http://magicboxie.local"),
                                            call("http://homepi.lan")]
+
+
+def _jpeg(size):
+    from io import BytesIO
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", size).save(buffer, "JPEG")
+    return buffer.getvalue()
+
+
+def test_download_includes_server_cover(tmp_path):
+    library = _library(tmp_path)
+    sync = HomeServerSync(library, BASE_URL, "secret")
+    payload = _registered("ready")
+    payload["items"][0]["ImageTags"] = {"Primary": "cover"}
+    cover = _jpeg((200, 300))
+    with aioresponses() as mocked:
+        mocked.post(f"{BASE_URL}/devices/register", payload=payload)
+        mocked.get(f"{BASE_URL}/devices/videos/1/player", body=b"movie")
+        mocked.get(f"{BASE_URL}/Items/1/Images/Primary", body=cover)
+        asyncio.run(sync.check_in())
+    assert library.thumbnail_path_for(library.movies[0].id).read_bytes() == cover
+
+
+def test_existing_frame_survives_bad_cover_and_retries(tmp_path):
+    library = _library(tmp_path)
+    (tmp_path / "movies/Gamma.mp4").write_bytes(b"movie")
+    library.scan(fast=True)
+    movie_id = library.movies[0].id
+    frame = _jpeg((200, 112))
+    library.save_uploaded_thumbnail(movie_id, frame)
+    library.scan(fast=True)
+    sync = HomeServerSync(library, BASE_URL, "secret")
+    payload = _registered("ready")
+    payload["items"][0]["ImageTags"] = {"Primary": "cover"}
+    cover = _jpeg((200, 300))
+    url = f"{BASE_URL}/Items/1/Images/Primary"
+    with aioresponses() as mocked:
+        mocked.post(f"{BASE_URL}/devices/register", payload=payload, repeat=True)
+        mocked.get(url, body=b"invalid")
+        mocked.get(url, body=cover)
+        asyncio.run(sync.check_in())
+        assert library.thumbnail_path_for(movie_id).read_bytes() == frame
+        asyncio.run(sync.check_in())
+        assert library.thumbnail_path_for(movie_id).read_bytes() == cover
+        library.scan(fast=True)
+        asyncio.run(sync.check_in())
+        assert sum(len(calls) for (_, uri), calls in mocked.requests.items() if str(uri) == url) == 2
