@@ -27,6 +27,23 @@ async function command(opcode, argument, extra) {
     $('toast').textContent = ''; await status();
   } catch (error) {$('toast').textContent = error.message;}
 }
+// Keep the same movie buttons, search results and playback state in either view.
+const viewMode = $('viewMode');
+const viewKey = 'magicboxie.movieView';
+function setMovieView(list) {
+  $('grid').classList.toggle('list', list);
+  viewMode.classList.toggle('showGrid', list);
+  viewMode.querySelector('span').textContent = list ? 'Grid' : 'List';
+  viewMode.setAttribute('aria-label', list ? 'Switch to grid view' : 'Switch to list view');
+}
+try { setMovieView(localStorage.getItem(viewKey) === 'list'); }
+catch { setMovieView(false); }
+viewMode.addEventListener('click', () => {
+  const list = !$('grid').classList.contains('list');
+  setMovieView(list);
+  try { localStorage.setItem(viewKey, list ? 'list' : 'grid'); }
+  catch { /* Storage can be disabled in captive portals. */ }
+});
 function render() {
   const q = $('search').value.trim().toLowerCase(), grid = $('grid');
   const shown = movies.filter(m => !q || m.title.toLowerCase().includes(q));
@@ -38,7 +55,7 @@ function render() {
   }
   for (const m of shown) {
     const card = document.createElement('button'); card.className = 'card' + (m.id === state.movie_id && state.status !== 'stopped' ? ' now' : '');
-    const p = document.createElement('div'); p.className = 'poster'; p.textContent = m.title; p.append(poster(m));
+    const p = document.createElement('div'); p.className = 'poster'; p.setAttribute('aria-hidden', 'true'); p.textContent = m.title; p.append(poster(m));
     const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = m.title;
     if (meta(m)) {const s = document.createElement('small'); s.textContent = meta(m); cap.append(s);}
     card.append(p, cap);

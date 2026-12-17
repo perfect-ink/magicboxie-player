@@ -22,6 +22,11 @@
 </nav>
 <input id="search" type="search" placeholder="Search movies" aria-label="Search movies" autocomplete="off">
 <div class="sectionhead"><h2>Movies</h2>
+<button id="viewMode" class="btn small" type="button" aria-controls="grid" aria-label="Switch to list view">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+<path class="listIcon" d="M1 2h3v3H1zM6 2.5h11v2H6zM1 7.5h3v3H1zM6 8h11v2H6zM1 13h3v3H1zM6 13.5h11v2H6z"/>
+<path class="gridIcon" d="M1 1h7v7H1zM10 1h7v7h-7zM1 10h7v7H1zM10 10h7v7h-7z"/>
+</svg><span>List</span></button>
 <button id="upload" class="btn red small">+ Upload</button>
 <input id="file" type="file" accept="video/*,.mkv,.avi,.mov,.m4v,.mp4,.webm" multiple hidden></div>
 <div id="uploads"></div>
