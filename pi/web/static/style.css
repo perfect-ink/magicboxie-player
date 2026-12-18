@@ -84,7 +84,7 @@ body.welcome main{max-width:480px;text-align:center;padding-top:48px}
 .tabs{display:flex;gap:8px;flex-wrap:wrap}
 .net{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;font-size:14px;border-bottom:1px solid #2a2a2a}
 .net small{font-size:12px}
-#sheet input{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:10px;font:inherit;border:0;border-radius:4px;background:#333;color:#fff}
+#sheet input:not(.switch){display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:10px;font:inherit;border:0;border-radius:4px;background:#333;color:#fff}
 .settings-tabs{margin:4px 0 8px;padding-bottom:12px;border-bottom:1px solid #333}.settings-tabs .btn{flex:1}
 .log-sources{margin-top:4px}
 #sheet.top{align-items:flex-start}
@@ -114,13 +114,16 @@ body.welcome main{max-width:480px;text-align:center;padding-top:48px}
 .movie-close{top:calc(12px + env(safe-area-inset-top))}
 }
 
-#catalog{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 14px;font-weight:600;font-variant-numeric:tabular-nums}
-#catalog .btn{min-height:44px;min-width:56px;font-size:22px}
-.kids{margin:14px 0;padding:12px 14px;background:#252525;border-radius:8px}
-.kids .sectionhead,.kids h2{margin:0}
-.kids summary{cursor:pointer;color:#ddd;padding:10px 0 2px;font-size:14px}
-.kids p{color:#ccc;font-size:14px}
-#kidShuffle:disabled{opacity:.5}
-#kidChoices{max-height:38vh;overflow:auto}
-#kidChoices label{display:flex;gap:10px;align-items:center;padding:10px 0;border-top:1px solid #444;cursor:pointer}
-#kidChoices input{width:20px;height:20px;flex:none;accent-color:#e50914}
+.kids{margin:14px 0;padding:6px 14px;background:#252525;border-radius:8px}
+.switchrow{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;cursor:pointer;user-select:none}
+.switchrow strong{display:block;font-size:16px}
+.switchrow small{display:block;color:#bbb;font-size:13px;margin-top:2px}
+.switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:48px;height:28px;margin:0;border-radius:14px;background:#555;
+cursor:pointer;transition:background .2s}
+.switch::before{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .2s}
+.switch:checked{background:#e50914}
+.switch:checked::before{transform:translateX(20px)}
+.switchrow:hover .switch:not(:disabled){filter:brightness(1.2)}
+.switch:focus-visible{outline:none;box-shadow:inset 0 0 0 2px #fff}
+.switch:disabled{opacity:.5;cursor:default}
+.panel .switchrow{margin:12px 0 4px;padding:0 2px;border-top:1px solid #333}

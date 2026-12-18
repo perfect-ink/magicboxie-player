@@ -34,7 +34,10 @@ class PlaybackController:
         self.library = library
         self.player = player
         self._current_movie_id: Optional[int] = None
-        self._kid_queue: Optional[list[int]] = None
+        # Kid Mode is an on/off switch that survives restarts. While it's on,
+        # each movie that ends is followed by a random kid movie, each played
+        # once per round before any repeats.
+        self._kid_queue: list[int] = []
         self._playback_lock: Optional[asyncio.Lock] = None
         self._render_lock: Optional[asyncio.Lock] = None
         self._startup_input_at = time.monotonic()
@@ -53,6 +56,8 @@ class PlaybackController:
         raw_positions = read_dict(self._positions_path) if self._positions_path else {}
         self._positions = {key: value for key, value in raw_positions.items()
                            if key.isdecimal() and type(value) is int and 0 <= value <= 0xFFFFFFFF}
+        self._kid_mode_path = state_path.with_name("kid_mode.json") if state_path else None
+        self.kid_mode = bool(self._kid_mode_path and read_dict(self._kid_mode_path).get("enabled") is True)
         self._software_update_phase = None
         # Manual paging holds the selected TV page for a few rotations.
         self.slide_index = 0
@@ -174,22 +179,41 @@ class PlaybackController:
         down, so they don't compete with playback decode on the single core."""
         return self._current_movie_id is None
 
-    @property
-    def kid_mode(self) -> bool:
-        return self._kid_queue is not None
-
     def _kid_ids(self):
         return {m.id for m in self.movies if self.library.metadata_for(m.id).get("kid_movie") is True}
 
-    async def shuffle_kids(self) -> bool:
+    def _next_kid_movie(self) -> Optional[int]:
+        """A random kid movie not yet played this round. Approvals and
+        deletions are rechecked every time, and a new round starts once
+        every kid movie has played."""
+        eligible = self._kid_ids()
+        while self._kid_queue:
+            next_id = self._kid_queue.pop()
+            if next_id in eligible:
+                return next_id
+        queue = list(eligible)
+        if not queue:
+            return None
+        random.shuffle(queue)
+        if len(queue) > 1 and queue[-1] == self._current_movie_id:
+            queue.insert(0, queue.pop())
+        self._kid_queue = queue
+        return self._kid_queue.pop()
+
+    async def set_kid_mode(self, enabled: bool) -> bool:
+        """Turns Kid Mode on or off. Turning it on needs at least one kid
+        movie, and starts one right away when nothing is playing. Returns
+        False when there is no kid movie to play."""
+        self.last_input_at = time.monotonic()
         async with self._lock:
-            queue = list(self._kid_ids())
-            if not queue:
+            if enabled and not self._kid_ids():
                 return False
-            random.shuffle(queue)
-            self.last_input_at = time.monotonic()
-            await self._handle_command(Command(Opcode.SELECT_MOVIE, queue.pop()), from_start=True)
-            self._kid_queue = queue
+            self.kid_mode = enabled
+            self._kid_queue = []
+            if self._kid_mode_path:
+                await run_io(write_json, self._kid_mode_path, {"enabled": enabled})
+            if enabled and self.is_idle:
+                await self._handle_command(Command(Opcode.SELECT_MOVIE, self._next_kid_movie()), from_start=True)
             return True
 
     async def handle_command(self, cmd: Command, from_start: bool = False) -> None:
@@ -198,8 +222,6 @@ class PlaybackController:
         beginning")."""
         self.last_input_at = time.monotonic()
         async with self._lock:
-            if cmd.opcode == Opcode.SELECT_MOVIE:
-                self._kid_queue = None
             await self._handle_command(cmd, from_start)
 
     async def _handle_command(self, cmd: Command, from_start: bool = False) -> None:
@@ -322,7 +344,6 @@ class PlaybackController:
         there). After an update restart the device resumes that movie; one
         the user stopped is not resumed at boot, the slideshow shows instead.
         Only one that played to its end or failed is forgotten."""
-        self._kid_queue = None
         movie_id = self._current_movie_id
         if movie_id is not None and not (self.player.finished or self.player.failed or self.player.loading):
             position = await self.player.get_position()
@@ -393,21 +414,16 @@ class PlaybackController:
         if self.player.finished:
             previous_movie_id = self._current_movie_id
             await run_io(self._set_position, previous_movie_id, 0)
+            next_id = self._next_kid_movie() if self.kid_mode else None
             self._current_movie_id = None
-            if self._kid_queue:
-                # Recheck approvals and deletions before every transition.
-                eligible = self._kid_ids()
-                while self._kid_queue:
-                    next_id = self._kid_queue.pop()
-                    if next_id in eligible:
-                        await self._handle_command(Command(Opcode.SELECT_MOVIE, next_id), from_start=True)
-                        return PlaybackState(status=PlaybackStatus.PLAYING, movie_id=next_id, position_seconds=0)
+            if next_id is not None:
+                await self._handle_command(Command(Opcode.SELECT_MOVIE, next_id), from_start=True)
+                return PlaybackState(status=PlaybackStatus.PLAYING, movie_id=next_id, position_seconds=0)
             await self._stop_and_show_idle_screen()
             return PlaybackState.idle()
 
         idle = await self.player.get_idle()
         if idle:
-            self._kid_queue = None
             self._current_movie_id = None
             await run_io(self._clear_playback_state)
             return PlaybackState.idle()

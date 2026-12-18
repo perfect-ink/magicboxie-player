@@ -288,10 +288,20 @@ counter. Titles use the bundled Liberation Sans Bold font. Longer titles shrink 
 line. A red bar marks where playback will
 resume. The catalog advances every eight seconds and wraps to the first page.
 
-Use the TV page arrows on the player's web page or the keyboard's left and
-right arrows to browse. Manual navigation holds the page for at least 24
-seconds. These controls only appear on the web page when the TV is idle
-and there is more than one page. HD output keeps its existing grid.
+Use the keyboard's left and right arrows to browse. Manual navigation holds
+the page for at least 24 seconds. HD output keeps its existing grid.
+
+### Kid Mode
+
+Kid Mode is an on/off switch at the top of the player's web page
+(`POST /api/kid-mode` with `{"enabled": true}` or `false`). Each movie has
+its own Kid movie switch in its details (`POST /api/movies/<id>/metadata`
+with `{"kid_movie": true}`). Turning Kid Mode on needs at least one kid
+movie and starts a random one when nothing is playing. While it's on, every
+movie that ends is followed by a random kid movie; each kid movie plays once
+before any repeats. Stopping or picking another movie leaves Kid Mode on.
+The switch is saved in `kid_mode.json` beside the playback state, so it
+stays on after a restart.
 
 The footer shows download progress or the movie the media server is
 preparing. These tasks continue while the catalog rotates. Software

@@ -59,6 +59,7 @@ function render() {
     const cap = document.createElement('div'); cap.className = 'cap'; cap.textContent = m.title;
     if (meta(m)) {const s = document.createElement('small'); s.textContent = meta(m); cap.append(s);}
     card.append(p, cap);
+    if (m.kid_movie === true) {const b = document.createElement('span'); b.className = 'badge'; b.textContent = 'Kids'; card.append(b);}
     // Watched partway before: a progress bar along the bottom of the poster
     // (live for the movie playing now, saved position for the rest).
     const pos = m.id === state.movie_id && state.status !== 'stopped' ? state.position_seconds : m.position_seconds;
@@ -99,7 +100,7 @@ function openSheet(m) {
     restart.addEventListener('click', () => {closeSheet(); command('select_movie', m.id, {from_start: true});});
     row.append(restart);
   }
-  body.append(row);
+  body.append(row, kidMovieSwitch(m));
   if (m.description) {const p = document.createElement('p'); p.textContent = m.description; body.append(p);}
   panel.append(close, art, body);
   $('sheet').classList.remove('hidden', 'top'); $('sheet').classList.add('movie');
@@ -135,22 +136,10 @@ function startTicker(m) {
     showTime(m);
   }, 1000);
 }
-function showCatalog(catalog) {
-  $('catalog').classList.toggle('hidden', !catalog || catalog.pages < 2);
-  if (catalog) $('tvPage').textContent = 'TV page ' + catalog.page + ' of ' + catalog.pages;
-}
-$('catalog').addEventListener('click', async event => {
-  const direction = event.target.dataset.page;
-  if (!direction) return;
-  try {
-    showCatalog(await api('/api/catalog/' + direction, {method:'POST'}));
-    $('toast').textContent = '';
-  } catch (error) { $('toast').textContent = error.message; }
-});
 async function status() {
   try {
     const previous = state.syncing_movie_title, previousMovie = state.status === 'stopped' ? null : state.movie_id;
-    state = await api('/api/status'); showCatalog(state.catalog); updateKids(); $('conn').textContent = state.thermal_note || 'Connected';
+    state = await api('/api/status'); updateKids(); $('conn').textContent = state.thermal_note || 'Connected';
     stopTicker();
     // Refresh the library after downloads and playback changes.
     const playingMovie = state.status === 'stopped' ? null : state.movie_id;
@@ -172,7 +161,7 @@ async function status() {
   } catch (error) {$('conn').textContent = 'Waiting for device…';}
 }
 async function load() {
-  try {movies = await api('/api/movies'); renderKidChoices();} catch (error) {$('grid').textContent = 'Could not load movies. Reload this page to try again.'; return;}
+  try {movies = await api('/api/movies'); updateKids();} catch (error) {$('grid').textContent = 'Could not load movies. Reload this page to try again.'; return;}
   render();
 }
 // Poll gently: not at all while the tab is hidden, and less often while a
@@ -513,34 +502,45 @@ async function uploadFiles(files) {
 $('upload').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', () => {uploadFiles(Array.from($('file').files)); $('file').value = '';});
 
+// Kid Mode: one switch for the player, and a Kid movie switch on every movie.
 function updateKids() {
   const count = movies.filter(m => m.kid_movie === true).length;
-  $('kidCount').textContent = count;
-  $('kidShuffle').disabled = !state.kid_mode && !count;
-  $('kidShuffle').textContent = state.kid_mode ? 'Stop Kid Mode' : 'Shuffle kids';
-  $('kidShuffle').classList.toggle('red', !!state.kid_mode);
+  $('kidMode').checked = !!state.kid_mode;
+  $('kidMode').disabled = !state.kid_mode && !count;
+  $('kidNote').textContent = !count ? 'Turn on Kid movie in a movie\'s details to use Kid Mode'
+    : count + (count === 1 ? ' kid movie' : ' kid movies') + (state.kid_mode ? ' on shuffle' : '');
 }
-$('kidShuffle').addEventListener('click', () => command(state.kid_mode ? 'stop' : 'shuffle_kids'));
-function renderKidChoices() {
+$('kidMode').addEventListener('change', async () => {
+  const box = $('kidMode'), enabled = box.checked;
+  box.disabled = true;
+  try {
+    state.kid_mode = (await api('/api/kid-mode', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled})
+    })).kid_mode;
+    $('toast').textContent = ''; await status();
+  } catch (error) {$('toast').textContent = error.message;}
   updateKids();
-  $('kidChoices').replaceChildren(...movies.map(m => {
-    const label = document.createElement('label'), box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = m.kid_movie === true;
-    box.addEventListener('change', async () => {
-      box.disabled = true;
-      try {
-        const saved = await api('/api/movies/' + m.id + '/metadata', {
-          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kid_movie:box.checked})
-        });
-        m.kid_movie = saved.kid_movie;
-        updateKids();
-      } catch (error) {
-        box.checked = !box.checked;
-        $('toast').textContent = error.message;
-      } finally { box.disabled = false; }
-    });
-    label.append(box, m.title + (m.year ? ' (' + m.year + ')' : ''));
-    return label;
-  }));
+});
+function kidMovieSwitch(m) {
+  const row = document.createElement('label'); row.className = 'switchrow';
+  const text = document.createElement('span'), title = document.createElement('strong'), note = document.createElement('small');
+  title.textContent = 'Kid movie'; note.textContent = 'Plays in Kid Mode';
+  const box = document.createElement('input'); box.type = 'checkbox'; box.className = 'switch';
+  box.setAttribute('role', 'switch'); box.checked = m.kid_movie === true;
+  box.addEventListener('change', async () => {
+    box.disabled = true;
+    try {
+      const saved = await api('/api/movies/' + m.id + '/metadata', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({kid_movie:box.checked})
+      });
+      m.kid_movie = saved.kid_movie === true;
+      $('toast').textContent = '';
+      updateKids(); render();
+    } catch (error) {
+      box.checked = !box.checked;
+      $('toast').textContent = error.message;
+    } finally { box.disabled = false; }
+  });
+  text.append(title, note); row.append(text, box);
+  return row;
 }

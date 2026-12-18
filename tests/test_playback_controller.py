@@ -689,28 +689,60 @@ def test_save_position_now_writes_the_exact_position_for_every_movie(tmp_path):
     assert json.loads(state_path.read_text())["position_seconds"] == 55
 
 
-def test_kid_shuffle_plays_once_and_rechecks_approvals():
+def test_kid_mode_is_a_saved_switch_that_keeps_shuffling_kid_movies(tmp_path):
+    state_path = tmp_path / "playback_state.json"
+
     async def scenario():
         library = FakeLibrary()
         player = FakeMpv()
-        controller = PlaybackController(library, player)
+        controller = PlaybackController(library, player, state_path=state_path)
+        assert not controller.kid_mode
+        assert not await controller.set_kid_mode(True)  # no kid movies yet
+        assert not controller.kid_mode
         for movie_id in (0, 1):
             library.save_metadata(movie_id, kid_movie=True)
-        assert await controller.shuffle_kids()
+        assert await controller.set_kid_mode(True)
         first = (await controller.refresh_status()).movie_id
         player.finished = True
         second = (await controller.refresh_status()).movie_id
         assert {first, second} == {0, 1}
+        # Every kid movie played: a new round starts without an instant repeat.
         player.finished = True
-        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
-        assert not controller.kid_mode
-        assert await controller.shuffle_kids()
-        first = (await controller.refresh_status()).movie_id
-        library.save_metadata(1 - first, kid_movie=False)
-        player.finished = True
-        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
-        assert await controller.shuffle_kids()
+        assert (await controller.refresh_status()).movie_id == first
+        # Stopping and picking a movie leave the switch on.
         await controller.handle_command(Command(Opcode.STOP))
-        assert not controller.kid_mode
+        await controller.handle_command(Command(Opcode.SELECT_MOVIE, 1))
+        assert controller.kid_mode
+        # A movie that's no longer a kid movie is skipped.
+        library.save_metadata(0, kid_movie=False)
+        player.finished = True
+        assert (await controller.refresh_status()).movie_id == 1
+        library.save_metadata(1, kid_movie=False)
+        player.finished = True
+        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
+        assert controller.kid_mode
+        # It survives a restart, and turning it off stops the shuffle.
+        assert PlaybackController(library, FakeMpv(), state_path=state_path).kid_mode
+        assert await controller.set_kid_mode(False)
+        assert not PlaybackController(library, FakeMpv(), state_path=state_path).kid_mode
+        library.save_metadata(0, kid_movie=True)
+        await controller.handle_command(Command(Opcode.SELECT_MOVIE, 0))
+        player.finished = True
+        assert (await controller.refresh_status()).status == PlaybackStatus.STOPPED
+
+    asyncio.run(scenario())
+
+
+def test_turning_kid_mode_on_during_a_movie_waits_for_it_to_end():
+    async def scenario():
+        library = FakeLibrary()
+        player = FakeMpv()
+        controller = PlaybackController(library, player)
+        library.save_metadata(1, kid_movie=True)
+        await controller.handle_command(Command(Opcode.SELECT_MOVIE, 0))
+        assert await controller.set_kid_mode(True)
+        assert (await controller.refresh_status()).movie_id == 0
+        player.finished = True
+        assert (await controller.refresh_status()).movie_id == 1
 
     asyncio.run(scenario())

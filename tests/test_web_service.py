@@ -999,46 +999,28 @@ def test_status_shows_server_loader_only_while_reachable_and_preparing():
     asyncio.run(scenario())
 
 
-def test_tv_paging_wraps_and_holds_manual_selection():
-    from fakes import CatalogLibrary
-
-    async def scenario():
-        client, controller = await _make_client(CatalogLibrary())
-        try:
-            with patch("web.web_service.is_standard_definition", return_value=True), \
-                    patch.object(controller, "show_idle_screen", AsyncMock()):
-                resp = await client.post("/api/catalog/previous")
-                assert await resp.json() == {"page": 2, "pages": 2}
-                await controller.advance_slideshow()
-                assert controller.slide_index == 1
-                resp = await client.post("/api/catalog/next")
-                assert await resp.json() == {"page": 1, "pages": 2}
-                assert (await client.post("/api/catalog/invalid")).status == 400
-            with patch("web.web_service.is_standard_definition", return_value=False):
-                assert (await client.post("/api/catalog/next")).status == 409
-        finally:
-            await client.close()
-
-    asyncio.run(scenario())
-
-
-def test_kid_shuffle_requires_explicit_approval_and_never_falls_back():
+def test_kid_mode_switch_needs_a_kid_movie_and_reports_in_status():
     async def scenario():
         client, controller = await _make_client()
         try:
-            async def shuffle():
-                return await client.post("/api/command", json={"opcode": "shuffle_kids"})
+            async def switch(enabled):
+                return await client.post("/api/kid-mode", json={"enabled": enabled})
 
-            assert (await shuffle()).status == 409
+            assert (await switch("yes")).status == 400
+            assert (await client.post("/api/kid-mode", data="nope")).status == 400
+            assert (await switch(True)).status == 409
             url = "/api/movies/1/metadata"
             assert (await client.post(url, json={"kid_movie": "false"})).status == 400
-            assert (await client.post(url, json={"kid_movie": True})).status == 200
-            assert (await shuffle()).status == 200
-            assert controller.kid_mode
+            resp = await client.post(url, json={"kid_movie": True})
+            assert (await resp.json())["kid_movie"] is True
+            resp = await switch(True)
+            assert await resp.json() == {"kid_mode": True}
+            assert (await (await client.get("/api/status")).json())["kid_mode"] is True
             assert (await controller.refresh_status()).movie_id == 1
-            controller.player.finished = True
-            assert (await controller.refresh_status()).status == protocol.PlaybackStatus.STOPPED
-            assert not controller.kid_mode
+            await client.post("/api/command", json={"opcode": "stop"})
+            assert controller.kid_mode
+            assert await (await switch(False)).json() == {"kid_mode": False}
+            assert (await (await client.get("/api/status")).json())["kid_mode"] is False
         finally:
             await client.close()
 

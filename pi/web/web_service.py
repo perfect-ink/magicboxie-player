@@ -17,7 +17,6 @@ from aiohttp import web
 
 from . import system_info
 from .portal import PAGE, STATIC_DIR, WELCOME_PAGE, WELCOME_URL
-from player_app.display import is_standard_definition
 from player_app.storage import publish_file, run_io
 from player_app.wifi_networks import load_networks, remove_network, save_network
 from player_app.controllers.playback_controller import PlaybackController
@@ -86,7 +85,7 @@ def create_app(controller: PlaybackController) -> web.Application:
     app.router.add_post("/api/movies/{id}/metadata", _post_metadata)
     app.router.add_get("/api/status", _get_status)
     app.router.add_get("/api/activity", _get_activity)
-    app.router.add_post("/api/catalog/{direction}", _post_catalog)
+    app.router.add_post("/api/kid-mode", _post_kid_mode)
     app.router.add_post("/api/command", _post_command)
     app.router.add_get("/api/version", _get_version)
     app.router.add_get("/api/info", _get_info)
@@ -347,7 +346,6 @@ async def _get_status(request: web.Request) -> web.Response:
     online = await internet_reachable()
     sync = controller.sync_activity
     return web.json_response({
-        "catalog": _catalog_status(controller),
         "kid_mode": controller.kid_mode,
         "server_preparing": bool(sync and sync.reachable and sync.preparing),
         "status": state.status.name.lower(),
@@ -405,32 +403,24 @@ async def _get_version(request: web.Request) -> web.Response:
     return web.json_response({"api_version": API_VERSION, "ip_address": local_ip()})
 
 
-def _catalog_status(controller):
-    if not is_standard_definition() or not controller.is_idle or controller.is_updating:
-        return None
-    pages = controller.catalog_page_count
-    return {"page": controller.slide_index % pages + 1, "pages": pages}
-
-
-async def _post_catalog(request: web.Request) -> web.Response:
+async def _post_kid_mode(request: web.Request) -> web.Response:
     controller = request.app[_CONTROLLER_KEY]
-    step = {"previous": -1, "next": 1}.get(request.match_info["direction"])
-    if step is None:
-        return web.json_response({"error": "Unknown page direction"}, status=400)
-    if not _catalog_status(controller):
-        return web.json_response({"error": "TV catalog is unavailable"}, status=409)
-    await controller.advance_slideshow(step, manual=True)
-    return web.json_response(_catalog_status(controller))
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = None
+    enabled = payload.get("enabled") if isinstance(payload, dict) else None
+    if type(enabled) is not bool:
+        return web.json_response({"error": "enabled must be a boolean"}, status=400)
+    if not await controller.set_kid_mode(enabled):
+        return web.json_response({"error": "Mark at least one movie as a kid movie first."}, status=409)
+    return web.json_response({"kid_mode": controller.kid_mode})
 
 
 async def _post_command(request: web.Request) -> web.Response:
     controller = request.app[_CONTROLLER_KEY]
     payload = await request.json()
     opcode_name = str(payload.get("opcode", "")).lower()
-    if opcode_name == "shuffle_kids":
-        if not await controller.shuffle_kids():
-            return web.json_response({"error": "Choose movies for Kid Mode first."}, status=409)
-        return web.json_response({"ok": True})
     opcode = _OPCODE_BY_NAME.get(opcode_name)
     if opcode is None:
         return web.json_response({"error": f"unknown opcode {opcode_name!r}"}, status=400)
